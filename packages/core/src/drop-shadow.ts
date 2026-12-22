@@ -1,6 +1,6 @@
 import type { SmoothCornerOptions, ShadowConfig } from "./types.js";
 import type { OverlayOffset, PathCache } from "./svg-shared.js";
-import { attr, uniqueId, hexToRgb, adjustOptions, createPathCache, createOverlay, padBounds, show, svgEl } from "./svg-shared.js";
+import { attr, uniqueId, hexToRgb, adjustOptions, createPathCache, createOverlay, padBounds, show, svgEl, DEFAULT_SHADOW } from "./svg-shared.js";
 import { acquireIsolation, releaseIsolation } from "./position-ref-count.js";
 
 export interface DropShadowHandle {
@@ -83,6 +83,12 @@ function createShadowEntry(defs: Element, svg: Element) {
  */
 export function createDropShadow(anchor: HTMLElement, target: HTMLElement = anchor): DropShadowHandle {
   acquireIsolation(anchor);
+  let isolated = true;
+  const isolate = (next: boolean): void => {
+    if (next === isolated) return;
+    isolated = next;
+    (next ? acquireIsolation : releaseIsolation)(anchor);
+  };
 
   const overlay = createOverlay(anchor, target, -1);
   const { svg, defs } = overlay;
@@ -94,6 +100,9 @@ export function createDropShadow(anchor: HTMLElement, target: HTMLElement = anch
 
   return {
     update(options, shadow, width, height, offset) {
+      // Adapters pass DEFAULT_SHADOW for "no shadow". The overlay stays for the
+      // next one, but the stacking context would keep trapping z-indexes.
+      isolate(shadow !== DEFAULT_SHADOW && svg.parentNode !== null);
       const arr = Array.isArray(shadow) ? shadow : [shadow];
 
       const hasVisible = width > 0 && height > 0 && arr.some((s) => s.opacity > 0);
@@ -118,7 +127,8 @@ export function createDropShadow(anchor: HTMLElement, target: HTMLElement = anch
       overlay.show(anyVisible);
     },
     destroy() {
-      if (overlay.destroy()) releaseIsolation(anchor);
+      overlay.destroy();
+      isolate(false);
     },
   };
 }

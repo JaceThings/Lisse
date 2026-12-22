@@ -179,9 +179,9 @@ export function createOverlay(anchor: HTMLElement, target: HTMLElement, zIndex: 
       visible = next;
       syncDisplay();
     },
-    destroy(): boolean {
+    destroy(): void {
+      syncs.delete(sync);
       svg.remove();
-      return syncs.delete(sync);
     },
   };
 }
