@@ -283,11 +283,20 @@ export function useSmoothCorners(
   // sees effects and destroyed only on unmount — toggling props on/off
   // doesn't rebuild the overlay.
   const stateRef = useRef<State | null>(null);
+  // Tears down the attached element; the flag restores its styles. A node the
+  // framework has thrown away needs no restoring; one still in the document does.
+  const detachRef = useRef<((restore: boolean) => void) | undefined>(undefined);
 
-  // `autoEffectsKey` is captured at mount here; later toggles are handled by
-  // the separate effect below, so this effect depends only on `ref`.
+  // A commit can put a new node behind the same ref — `as` changes tag, a
+  // wrapper appears, or a conditionally rendered element mounts later — so
+  // this runs every commit and re-attaches whenever the ref's element changed.
+  // `autoEffectsKey` is captured at attach; later toggles are handled by the
+  // separate effect below.
   useIsoLayoutEffect(() => {
     const el = ref.current;
+    const old = stateRef.current?.el ?? null;
+    if (el === old) return;
+    if (old) detachRef.current?.(old.isConnected);
     if (!el) return;
 
     const savedClipPath = el.style.clipPath;
@@ -326,28 +335,31 @@ export function useSmoothCorners(
 
     const unobserve = observeResize(el, (size) => runSync(s, refsRef.current, size));
 
-    return () => {
+    detachRef.current = (restore: boolean) => {
+      detachRef.current = undefined;
       unobserve();
       s.unobserveAnchor?.();
       s.effectsHandle?.destroy();
       s.shadowHandle?.destroy();
-      if (s.extracted) restoreStyles(el, s.extracted.savedStyles);
+      if (restore && s.extracted) restoreStyles(el, s.extracted.savedStyles);
       onExtractedShadowRef.current?.(undefined);
       if (s.didAcquire && s.anchor) releasePosition(s.anchor);
       stateRef.current = null;
 
       // Restore the SSR fallback we cleared, so an SSR→unmount→remount cycle
       // that reuses this element still shows rounded corners pre-clip-path.
-      if (s.clearedFallbackRadius && s.fallbackBorderRadius !== undefined) {
-        el.style.borderRadius = s.fallbackBorderRadius;
-      }
+      if (restore) {
+        if (s.clearedFallbackRadius && s.fallbackBorderRadius !== undefined) {
+          el.style.borderRadius = s.fallbackBorderRadius;
+        }
 
-      el.style.clipPath = savedClipPath;
-      el.removeAttribute("data-slot");
-      el.removeAttribute("data-state");
+        el.style.clipPath = savedClipPath;
+        el.removeAttribute("data-slot");
+        el.removeAttribute("data-state");
+      }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ref]);
+  });
+  useIsoLayoutEffect(() => () => detachRef.current?.(true), []);
 
   // Re-sync on EVERY commit, not just option changes: renders that resize
   // the element through style props would otherwise wait for the resize

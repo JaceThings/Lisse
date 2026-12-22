@@ -282,9 +282,12 @@ function SmoothCornersImpl<E extends ElementType = "div">(
     });
   }
 
+  // Without a key the framework reuses the unwrapped element as the wrapper,
+  // along with the clip-path on it; children already remount here anyway.
   return createElement(
     "div",
     {
+      key: "lisse-wrapper",
       ref: wrapperRef,
       style: {
         position: "relative" as const,
