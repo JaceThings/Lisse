@@ -119,6 +119,71 @@ describe("engine — the site's filter", () => {
   });
 });
 
+describe("engine — copies of styled elements", () => {
+  const OUTER = "rgb(0, 0, 0) 0px 2px 4px 0px";
+  const INSET = "rgba(1, 4, 9, 0.24) 0px 1px 0px 0px inset";
+
+  async function styled(boxShadow = OUTER) {
+    const el = candidate();
+    el.style.boxShadow = boxShadow;
+    el.style.filter = "grayscale(1)";
+    const site = el.getAttribute("style")!;
+    const e = engine();
+    await settle();
+    expect(el.style.filter).toMatch(/^drop-shadow\([^)]*\)+ grayscale\(1\)$/);
+    return { el, site, engine: e };
+  }
+
+  it("does not add its shadow filter a second time", async () => {
+    const { el } = await styled();
+    const { filter } = el.style;
+
+    // How dialogs and drag previews do it: swap in a copy and position it.
+    const copy = el.cloneNode(true) as HTMLElement;
+    el.replaceWith(copy);
+    copy.style.position = "fixed";
+    await settle();
+    expect(copy.style.filter).toBe(filter);
+  });
+
+  it("recognises a copy inserted long after the original left", async () => {
+    const { el } = await styled();
+    const { filter } = el.style;
+    const markup = el.outerHTML;
+    el.remove();
+    await settle();
+
+    document.body.innerHTML = markup;
+    await settle();
+    expect((document.body.firstElementChild as HTMLElement).style.filter).toBe(filter);
+  });
+
+  it("hands a copy back the site's styles, not the ones it copied from us", async () => {
+    const { el, site, engine: e } = await styled(`${OUTER}, ${INSET}`);
+    expect(el.style.boxShadow).toBe("none");
+    const copy = el.cloneNode(true) as HTMLElement;
+    document.body.appendChild(copy);
+    await settle();
+
+    e.setEnabled(false);
+    const untouched = document.createElement("div");
+    untouched.setAttribute("style", site);
+    for (const prop of ["clipPath", "filter", "boxShadow"] as const) {
+      expect(copy.style[prop]).toBe(untouched.style[prop]);
+    }
+  });
+
+  it("re-plans a copy that changes size", async () => {
+    const { el } = await styled();
+    const copy = el.cloneNode(true) as HTMLElement;
+    copy.style.height = "90px";
+    document.body.appendChild(copy);
+    await settle();
+    expect(copy.style.clipPath).not.toBe(el.style.clipPath);
+    expect(copy.style.filter).toBe(el.style.filter);
+  });
+});
+
 describe("engine — the site's box-shadow", () => {
   it("hides the site's shadow with `important`, since a site rule outranks a plain inline value", async () => {
     const el = candidate();
