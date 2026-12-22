@@ -7,6 +7,7 @@ import {
   observeAnchor,
   getLayoutSize,
   DEFAULT_SHADOW,
+  isHidden,
   extractAndStripEffects,
   restoreStyles,
   acquirePosition,
@@ -48,6 +49,7 @@ interface State {
   lastSyncKey: string | null;
   lastOffsetX: number;
   lastOffsetY: number;
+  lastShadow: HTMLElement | null | undefined;
   // SSR border-radius fallback the wrapper wrote (undefined when the user
   // supplied their own border-radius). CSS intersects border-radius with the
   // clip-path, and the rounded rect is a strict subset of the squircle, so the
@@ -61,6 +63,7 @@ interface Latest {
   options: SmoothCornerOptions;
   effects: EffectsConfig | undefined;
   wrapperRef: React.RefObject<HTMLElement | null> | undefined;
+  boxShadowRef: React.RefObject<HTMLElement | null> | undefined;
   skipShadow: boolean;
   onExtractedShadow: UseEffectsOptions["onExtractedShadow"];
   fallbackBorderRadius: string | undefined;
@@ -77,6 +80,8 @@ function runSync(s: State, latest: Latest, measured?: Measured | MeasuredSize): 
   const merged = mergeEffects(s.extracted, latest.effects);
   if (hasEffects(merged))
     ensureHandles(s, merged, latest);
+  const boxShadow = latest.boxShadowRef?.current;
+  if (boxShadow) ensureAnchor(s, latest);
 
   // Resize ticks thread the size the observer measured for this flush, and a
   // just-finished extraction threads the size it already read (see
@@ -87,27 +92,30 @@ function runSync(s: State, latest: Latest, measured?: Measured | MeasuredSize): 
   const pending = s.pendingSize;
   s.pendingSize = undefined;
   const { width, height } = measured ?? pending ?? getLayoutSize(s.el);
-  if (width <= 0 || height <= 0) return;
+  const boxless = width <= 0 || height <= 0;
+  if (boxShadow) boxShadow.style.display = boxless || isHidden(s.el) ? "none" : "";
+  if (boxless) return;
 
   // In the guard because an anchor can move the element without resizing it;
   // threaded from the read pass so it never becomes a write-pass layout read.
   // An extraction size carries no offsets, on purpose: `offsetLeft` is not a
   // computed-style read, so the mount path is free to take it directly.
   const placed = measured && "offsetLeft" in measured ? measured : undefined;
-  const anchored = s.effectsHandle !== undefined;
+  const anchored = s.effectsHandle !== undefined || !!boxShadow;
   const offsetX = anchored ? (placed?.offsetLeft ?? s.el.offsetLeft) : 0;
   const offsetY = anchored ? (placed?.offsetTop ?? s.el.offsetTop) : 0;
 
   const key = latest.key;
   if (
     width === s.lastWidth && height === s.lastHeight && key === s.lastSyncKey &&
-    offsetX === s.lastOffsetX && offsetY === s.lastOffsetY
+    offsetX === s.lastOffsetX && offsetY === s.lastOffsetY && boxShadow === s.lastShadow
   ) return;
   s.lastWidth = width;
   s.lastHeight = height;
   s.lastSyncKey = key;
   s.lastOffsetX = offsetX;
   s.lastOffsetY = offsetY;
+  s.lastShadow = boxShadow;
 
   s.el.style.clipPath = generateClipPath(width, height, latest.options);
   s.el.setAttribute("data-state", "ready");
@@ -119,6 +127,12 @@ function runSync(s: State, latest: Latest, measured?: Measured | MeasuredSize): 
   if (fallback !== s.clearedRadius) {
     if (fallback !== undefined) s.el.style.borderRadius = "";
     s.clearedRadius = fallback;
+  }
+
+  if (boxShadow) {
+    boxShadow.style.inset = `${offsetY}px auto auto ${offsetX}px`;
+    boxShadow.style.width = `${width}px`;
+    boxShadow.style.height = `${height}px`;
   }
 
   if (s.effectsHandle) {
@@ -135,14 +149,14 @@ function runSync(s: State, latest: Latest, measured?: Measured | MeasuredSize): 
  * position; drop-shadow setup (and its `isolation:isolate` anchor mutation)
  * is skipped for border-only configs. Idempotent, so no path double-acquires.
  */
-function ensureHandles(s: State, merged: EffectsConfig, latest: Latest): void {
+function ensureAnchor(s: State, latest: Latest): HTMLElement | null {
   if (!s.anchor) {
     // A ref aimed at the element itself is ignored: `clip-path` clips its own
     // subtree, so an overlay nested there could never paint an outer border.
     const supplied = latest.wrapperRef?.current;
     const wrapper = supplied && supplied !== s.el ? supplied : null;
     const anchor = wrapper ?? s.el.parentElement;
-    if (!anchor) return;
+    if (!anchor) return null;
     s.anchor = anchor;
     s.didAcquire = acquirePosition(anchor);
     // An anchor can move the element without resizing it, so the element is
@@ -153,16 +167,29 @@ function ensureHandles(s: State, merged: EffectsConfig, latest: Latest): void {
     // there would buy nothing and cost the element an extra layout read.
     s.unobserveAnchor = observeAnchor(anchor, s.el);
   }
+  return s.anchor;
+}
+
+function ensureHandles(s: State, merged: EffectsConfig, latest: Latest): void {
+  const anchor = ensureAnchor(s, latest);
+  if (!anchor) return;
   if (!s.effectsHandle) {
-    s.effectsHandle = createSvgEffects(s.anchor, s.el);
+    s.effectsHandle = createSvgEffects(anchor, s.el);
   }
   if (!s.shadowHandle && merged.shadow && !latest.skipShadow) {
-    s.shadowHandle = createDropShadow(s.anchor, s.el);
+    s.shadowHandle = createDropShadow(anchor, s.el);
   }
 }
 
 export interface UseEffectsOptions {
   wrapperRef?: React.RefObject<HTMLElement | null>;
+  /**
+   * The element carrying the CSS `box-shadow` in place of the SVG handle.
+   * The hook keeps it over the clipped element, which need not fill the
+   * wrapper. `<SmoothCorners shadowStrategy="box-shadow">` wires this
+   * internally.
+   */
+  boxShadowRef?: React.RefObject<HTMLElement | null>;
   effects?: EffectsConfig;
   autoEffects?: boolean;
   /**
@@ -222,7 +249,7 @@ export function useSmoothCorners(
   options: SmoothCornerOptions,
   effectsOptions?: UseEffectsOptions,
 ): void {
-  const { wrapperRef, effects, autoEffects, skipShadowHandle, onExtractedShadow, fallbackBorderRadius } =
+  const { wrapperRef, effects, autoEffects, skipShadowHandle, onExtractedShadow, fallbackBorderRadius, boxShadowRef } =
     effectsOptions ?? {};
 
   // Stable signatures for the effect deps. JSON.stringify is safe on these
@@ -242,6 +269,7 @@ export function useSmoothCorners(
     options,
     effects,
     wrapperRef,
+    boxShadowRef,
     skipShadow: skipShadowHandleKey,
     onExtractedShadow,
     fallbackBorderRadius,
@@ -288,6 +316,7 @@ export function useSmoothCorners(
       lastSyncKey: null,
       lastOffsetX: 0,
       lastOffsetY: 0,
+      lastShadow: undefined,
       clearedRadius: undefined,
     };
     stateRef.current = s;

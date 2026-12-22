@@ -119,6 +119,10 @@ export function SmoothCorners<E extends ElementType = "div">(
   const Component = (as ?? "div") as any;
   const internalRef = useRef<HTMLElement | null>(null, subSlot(SMOOTH_CORNERS_SLOT, "inner-ref"));
   const wrapperRef = useRef<HTMLDivElement | null>(null, subSlot(SMOOTH_CORNERS_SLOT, "wrapper-ref"));
+  const boxShadowRef = useRef<HTMLDivElement | null>(
+    null,
+    subSlot(SMOOTH_CORNERS_SLOT, "box-shadow-ref"),
+  );
   const innerRef = useMemo(
     () => [internalRef, (externalRef as Ref<HTMLElement> | null) ?? null],
     [externalRef],
@@ -169,6 +173,7 @@ export function SmoothCorners<E extends ElementType = "div">(
 
   const effectsOptions = {
     wrapperRef: needsWrapper ? wrapperRef : undefined,
+    boxShadowRef,
     effects: hasExplicit ? explicitEffects : undefined,
     autoEffects,
     skipShadowHandle: useBoxShadow,
@@ -210,6 +215,7 @@ export function SmoothCorners<E extends ElementType = "div">(
     shadowSibling = createElement("div", {
       "aria-hidden": true,
       "data-slot": "smooth-corners-box-shadow",
+      ref: boxShadowRef,
       style: {
         position: "absolute",
         inset: 0,

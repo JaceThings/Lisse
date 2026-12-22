@@ -125,6 +125,7 @@ function SmoothCornersImpl<E extends ElementType = "div">(
 
   const internalRef = useRef<HTMLElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const boxShadowRef = useRef<HTMLDivElement>(null);
   const setInnerRef = useMemo(
     () => composeRefs<HTMLElement>(internalRef, externalRef as ForwardedRef<HTMLElement>),
     [externalRef],
@@ -195,6 +196,7 @@ function SmoothCornersImpl<E extends ElementType = "div">(
     wrapperRef: needsWrapper
       ? (wrapperRef as React.RefObject<HTMLElement | null>)
       : undefined,
+    boxShadowRef,
     effects: hasExplicit ? explicitEffects : undefined,
     autoEffects,
     skipShadowHandle: useBoxShadow,
@@ -240,6 +242,7 @@ function SmoothCornersImpl<E extends ElementType = "div">(
     shadowSibling = createElement("div", {
       "aria-hidden": true,
       "data-slot": "smooth-corners-box-shadow",
+      ref: boxShadowRef,
       style,
     });
   }

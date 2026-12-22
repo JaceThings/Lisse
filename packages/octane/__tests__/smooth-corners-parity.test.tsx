@@ -857,6 +857,62 @@ describe("<SmoothCorners /> - shadowStrategy='box-shadow'", () => {
     expect(sibling!.style.boxShadow).not.toBe("");
   });
 
+  it("places the box-shadow div over the element, not the wrapper", () => {
+    const shadow = { offsetX: 0, offsetY: 4, blur: 8, spread: 0, color: "#000", opacity: 0.5 };
+    function Tester(props: { tick: number }): unknown {
+      return (
+        <SmoothCorners
+          data-tick={props.tick}
+          autoEffects={false}
+          corners={{ radius: 12 }}
+          shadowStrategy="box-shadow"
+          shadow={shadow}
+        >
+          x
+        </SmoothCorners>
+      );
+    }
+
+    act(() => root.render(<Tester tick={0} />));
+    const inner = container.querySelector<HTMLElement>("[data-slot='smooth-corners']")!;
+    stubLayout(inner, 90, 40);
+    Object.defineProperty(inner, "offsetLeft", { value: 30, configurable: true });
+    Object.defineProperty(inner, "offsetTop", { value: 5, configurable: true });
+    act(() => root.render(<Tester tick={1} />));
+
+    const sibling = container.querySelector<HTMLElement>("[data-slot='smooth-corners-box-shadow']")!;
+    expect(sibling.style.width).toBe("90px");
+    expect(sibling.style.height).toBe("40px");
+    expect(sibling.style.inset.includes("5px") || sibling.style.top === "5px").toBe(true);
+    expect(sibling.style.inset.includes("30px") || sibling.style.left === "30px").toBe(true);
+    expect(sibling.style.display).toBe("");
+  });
+
+  it("hides the box-shadow div with its element", () => {
+    const shadow = { offsetX: 0, offsetY: 4, blur: 8, spread: 0, color: "#000", opacity: 0.5 };
+    function Tester(props: { tick: number }): unknown {
+      return (
+        <SmoothCorners
+          data-tick={props.tick}
+          autoEffects={false}
+          corners={{ radius: 12 }}
+          shadowStrategy="box-shadow"
+          shadow={shadow}
+        >
+          x
+        </SmoothCorners>
+      );
+    }
+
+    act(() => root.render(<Tester tick={0} />));
+    const inner = container.querySelector<HTMLElement>("[data-slot='smooth-corners']")!;
+    stubLayout(inner, 0, 0);
+    act(() => root.render(<Tester tick={1} />));
+
+    const sibling = container.querySelector<HTMLElement>("[data-slot='smooth-corners-box-shadow']")!;
+    expect(sibling.style.display).toBe("none");
+  });
+
   it("explicit shadow prop wins over auto-extracted CSS box-shadow", () => {
     act(() => {
       root.render(

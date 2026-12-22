@@ -7,6 +7,7 @@ import {
   observeAnchor,
   getLayoutSize,
   DEFAULT_SHADOW,
+  isHidden,
   extractAndStripEffects,
   restoreStyles,
   acquirePosition,
@@ -46,6 +47,7 @@ interface State {
   lastSyncKey: string | null;
   lastOffsetX: number;
   lastOffsetY: number;
+  lastShadow: HTMLElement | null | undefined;
   // SSR border-radius fallback cleared from the element, put back on teardown.
   clearedRadius: string | undefined;
 }
@@ -54,6 +56,7 @@ interface Latest {
   options: SmoothCornerOptions;
   effects: EffectsConfig | undefined;
   wrapperRef: RefObject<HTMLElement | null> | undefined;
+  boxShadowRef: RefObject<HTMLElement | null> | undefined;
   skipShadow: boolean;
   onExtractedShadow: UseEffectsOptions["onExtractedShadow"];
   fallbackBorderRadius: string | undefined;
@@ -66,14 +69,18 @@ function runSync(s: State, latest: Latest, measured?: Measured | MeasuredSize): 
   if (hasEffects(merged)) {
     ensureHandles(s, merged, latest);
   }
+  const boxShadow = latest.boxShadowRef?.current;
+  if (boxShadow) ensureAnchor(s, latest);
 
   const pending = s.pendingSize;
   s.pendingSize = undefined;
   const { width, height } = measured ?? pending ?? getLayoutSize(s.el);
-  if (width <= 0 || height <= 0) return;
+  const boxless = width <= 0 || height <= 0;
+  if (boxShadow) boxShadow.style.display = boxless || isHidden(s.el) ? "none" : "";
+  if (boxless) return;
 
   const placed = measured && "offsetLeft" in measured ? measured : undefined;
-  const anchored = s.effectsHandle !== undefined;
+  const anchored = s.effectsHandle !== undefined || !!boxShadow;
   const offsetX = anchored ? (placed?.offsetLeft ?? s.el.offsetLeft) : 0;
   const offsetY = anchored ? (placed?.offsetTop ?? s.el.offsetTop) : 0;
 
@@ -83,7 +90,8 @@ function runSync(s: State, latest: Latest, measured?: Measured | MeasuredSize): 
     height === s.lastHeight &&
     key === s.lastSyncKey &&
     offsetX === s.lastOffsetX &&
-    offsetY === s.lastOffsetY
+    offsetY === s.lastOffsetY &&
+    boxShadow === s.lastShadow
   ) {
     return;
   }
@@ -92,6 +100,7 @@ function runSync(s: State, latest: Latest, measured?: Measured | MeasuredSize): 
   s.lastSyncKey = key;
   s.lastOffsetX = offsetX;
   s.lastOffsetY = offsetY;
+  s.lastShadow = boxShadow;
 
   s.el.style.clipPath = generateClipPath(width, height, latest.options);
   s.el.setAttribute("data-state", "ready");
@@ -99,6 +108,12 @@ function runSync(s: State, latest: Latest, measured?: Measured | MeasuredSize): 
   if (fallback !== s.clearedRadius) {
     if (fallback !== undefined) s.el.style.borderRadius = "";
     s.clearedRadius = fallback;
+  }
+
+  if (boxShadow) {
+    boxShadow.style.inset = `${offsetY}px auto auto ${offsetX}px`;
+    boxShadow.style.width = `${width}px`;
+    boxShadow.style.height = `${height}px`;
   }
 
   if (s.effectsHandle) {
@@ -114,26 +129,39 @@ function runSync(s: State, latest: Latest, measured?: Measured | MeasuredSize): 
   }
 }
 
-function ensureHandles(s: State, merged: EffectsConfig, latest: Latest): void {
+function ensureAnchor(s: State, latest: Latest): HTMLElement | null {
   if (!s.anchor) {
     const supplied = latest.wrapperRef?.current;
     const wrapper = supplied && supplied !== s.el ? supplied : null;
     const anchor = wrapper ?? s.el.parentElement;
-    if (!anchor) return;
+    if (!anchor) return null;
     s.anchor = anchor;
     s.didAcquire = acquirePosition(anchor);
     s.unobserveAnchor = observeAnchor(anchor, s.el);
   }
+  return s.anchor;
+}
+
+function ensureHandles(s: State, merged: EffectsConfig, latest: Latest): void {
+  const anchor = ensureAnchor(s, latest);
+  if (!anchor) return;
   if (!s.effectsHandle) {
-    s.effectsHandle = createSvgEffects(s.anchor, s.el);
+    s.effectsHandle = createSvgEffects(anchor, s.el);
   }
   if (!s.shadowHandle && merged.shadow && !latest.skipShadow) {
-    s.shadowHandle = createDropShadow(s.anchor, s.el);
+    s.shadowHandle = createDropShadow(anchor, s.el);
   }
 }
 
 export interface UseEffectsOptions {
   wrapperRef?: RefObject<HTMLElement | null>;
+  /**
+   * The element carrying the CSS `box-shadow` in place of the SVG handle.
+   * The hook keeps it over the clipped element, which need not fill the
+   * wrapper. `<SmoothCorners shadowStrategy="box-shadow">` wires this
+   * internally.
+   */
+  boxShadowRef?: RefObject<HTMLElement | null>;
   effects?: EffectsConfig;
   autoEffects?: boolean;
   skipShadowHandle?: boolean;
@@ -165,7 +193,7 @@ export function useSmoothCorners(
 ): void {
   const slot = typeof effectsOptionsOrSlot === "symbol" ? effectsOptionsOrSlot : slotArg;
   const effectsOptions = typeof effectsOptionsOrSlot === "symbol" ? undefined : effectsOptionsOrSlot;
-  const { wrapperRef, effects, autoEffects, skipShadowHandle, onExtractedShadow, fallbackBorderRadius } =
+  const { wrapperRef, effects, autoEffects, skipShadowHandle, onExtractedShadow, fallbackBorderRadius, boxShadowRef } =
     effectsOptions ?? {};
 
   const optionsKey = JSON.stringify(options);
@@ -178,6 +206,7 @@ export function useSmoothCorners(
     options,
     effects,
     wrapperRef,
+    boxShadowRef,
     skipShadow: skipShadowHandleKey,
     onExtractedShadow,
     fallbackBorderRadius,
@@ -228,6 +257,7 @@ export function useSmoothCorners(
         lastSyncKey: null,
         lastOffsetX: 0,
         lastOffsetY: 0,
+        lastShadow: undefined,
         clearedRadius: undefined,
       };
       stateRef.current = s;
