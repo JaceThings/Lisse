@@ -195,6 +195,30 @@ export function hexToRgb(hex: string): string {
   return c ? `rgb(${c})` : hex;
 }
 
+/** CSS `box-shadow` chain; first entry renders topmost. Invisible entries are dropped. */
+export function buildBoxShadowChain(shadows: ShadowConfig | ShadowConfig[]): string {
+  const arr = Array.isArray(shadows) ? shadows : [shadows];
+  const parts: string[] = [];
+  for (const s of arr) {
+    if (s.opacity <= 0) continue;
+    const { offsetX, offsetY, blur, spread, color, opacity } = s;
+    const geometry = `${offsetX}px ${offsetY}px ${blur}px ${spread}px`;
+    const rgb = channels(color);
+    // Non-hex colors (oklch/lab/color()…) can't be split into channels —
+    // parseInt would yield `rgba(NaN,…)`, which CSS treats as invalid and
+    // drops the entire box-shadow declaration. Extraction embeds alpha in the
+    // string with opacity 1 (verbatim is exact); API-supplied opacity < 1 is
+    // applied via color-mix to match the SVG strategy's fill-opacity.
+    const paint = rgb
+      ? `rgba(${rgb},${opacity})`
+      : opacity < 1
+        ? `color-mix(in srgb, ${color} ${opacity * 100}%, transparent)`
+        : color;
+    parts.push(`${geometry} ${paint}`);
+  }
+  return parts.join(", ");
+}
+
 /** A ShadowConfig with all values zeroed — no visible shadow. */
 export const DEFAULT_SHADOW: ShadowConfig = {
   offsetX: 0, offsetY: 0, blur: 0, spread: 0, color: "#000", opacity: 0,
