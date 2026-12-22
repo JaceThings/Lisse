@@ -33,14 +33,12 @@ interface BorderColors {
 }
 
 interface SiteStyles {
-  filter: string;
   borderColors: BorderColors;
   bg: BackgroundInput;
 }
 
 interface OriginalStyles {
   clipPath: string;
-  filter: string;
   borderColor: string;
   bg: BackgroundInput;
   boxShadow: string;
@@ -49,7 +47,6 @@ interface OriginalStyles {
 interface Applied extends OriginalStyles {
   site: SiteStyles;
   lastClip: string;
-  lastFilter: string | null;
   lastBorderColor: string;
   lastBgImage: string;
   lastBoxShadow: string | null;
@@ -166,7 +163,6 @@ function bgFromLayer(layer: BorderLayer): BackgroundInput {
 
 function readSite(cs: CSSStyleDeclaration): SiteStyles {
   return {
-    filter: cs.filter,
     borderColors: {
       top: cs.borderTopColor,
       right: cs.borderRightColor,
@@ -179,7 +175,7 @@ function readSite(cs: CSSStyleDeclaration): SiteStyles {
 
 /** Identifies our inline styles on a copy. Not `box-shadow`: a page often sets its own on a drag preview. */
 function writtenKey(s: CSSStyleDeclaration): string {
-  return `${s.clipPath}|${s.filter}|${s.backgroundImage}`;
+  return `${s.clipPath}|${s.backgroundImage}`;
 }
 
 function writeBg(el: HTMLElement, bg: BackgroundInput) {
@@ -256,7 +252,7 @@ export function createEngine(initial: EngineSettings) {
       pseudoOutside: pseudoOutside(el, w, h),
       childOutside: childrenEscapeBox(el, cs),
       boxShadow: cs.boxShadow,
-      existingFilter: site.filter,
+      hasFilter: cs.filter !== "none" && cs.filter !== "",
       smoothing: settings.smoothing,
       pageLeft: rect.left + window.scrollX,
       pageTop: rect.top + window.scrollY,
@@ -274,7 +270,6 @@ export function createEngine(initial: EngineSettings) {
     const record = applied.get(el);
     const orig: OriginalStyles = record ?? {
       clipPath: el.style.clipPath,
-      filter: el.style.filter,
       borderColor: el.style.borderColor,
       bg: readBg(el.style),
       boxShadow: el.style.boxShadow,
@@ -282,7 +277,6 @@ export function createEngine(initial: EngineSettings) {
 
     const clipPath = "clipPath" in plan ? plan.clipPath : "";
     const border = "border" in plan ? plan.border : undefined;
-    const filter = "filter" in plan ? plan.filter ?? null : null;
     const boxShadow = "boxShadow" in plan ? plan.boxShadow ?? null : null;
     const borderColor = border && !border.keepBorderColor ? "transparent" : orig.borderColor;
     const bg = border ? bgFromLayer(border) : orig.bg;
@@ -290,7 +284,6 @@ export function createEngine(initial: EngineSettings) {
 
     if (record &&
         record.lastClip === clipPath &&
-        record.lastFilter === filter &&
         record.lastBorderColor === borderColor &&
         record.lastBgImage === bgImage &&
         record.lastBoxShadow === boxShadow) {
@@ -302,9 +295,6 @@ export function createEngine(initial: EngineSettings) {
 
     el.style.clipPath = clipPath || orig.clipPath;
 
-    if (filter !== null) el.style.filter = filter;
-    else if (record && record.lastFilter !== null) el.style.filter = orig.filter;
-
     if (boxShadow !== null) writeOwnedShadow(el, boxShadow);
     else if (record && record.lastBoxShadow !== null) releaseOwnedShadow(el, orig.boxShadow);
 
@@ -315,13 +305,11 @@ export function createEngine(initial: EngineSettings) {
 
     const next = {
       clipPath: orig.clipPath,
-      filter: orig.filter,
       borderColor: orig.borderColor,
       bg: orig.bg,
       boxShadow: orig.boxShadow,
       site: result.site,
       lastClip: clipPath,
-      lastFilter: filter,
       lastBorderColor: borderColor,
       lastBgImage: bgImage,
       lastBoxShadow: boxShadow,
@@ -336,8 +324,8 @@ export function createEngine(initial: EngineSettings) {
 
   /**
    * `cloneNode` and saved markup carry our inline styles along. Read as the
-   * site's own, they get composed again, so every shadow is blurred twice and
-   * every border drawn twice. A copy takes over its original's record instead.
+   * site's own, they get composed again, so every border is drawn
+   * twice. A copy takes over its original's record instead.
    */
   function adoptCopy(el: HTMLElement) {
     if (applied.has(el) || !el.style.clipPath || !el.isConnected) return;
@@ -345,7 +333,6 @@ export function createEngine(initial: EngineSettings) {
     if (!source) return;
     // Another element can match on everything we wrote, so what we left alone is read from the copy.
     const site = readSite(getComputedStyle(el));
-    if (source.lastFilter !== null) site.filter = source.site.filter;
     if (source.lastBgImage !== source.bg.image) {
       site.borderColors = source.site.borderColors;
       site.bg = source.site.bg;
@@ -355,7 +342,6 @@ export function createEngine(initial: EngineSettings) {
 
   function restore(el: HTMLElement, record: Applied) {
     el.style.clipPath = record.clipPath;
-    if (record.lastFilter !== null) el.style.filter = record.filter;
     el.style.borderColor = record.borderColor;
     writeBg(el, record.bg);
     if (record.lastBoxShadow !== null) releaseOwnedShadow(el, record.boxShadow);
@@ -564,7 +550,6 @@ export function createEngine(initial: EngineSettings) {
     for (const [el, record] of applied) {
       restore(el, record);
       record.lastClip = record.clipPath;
-      if (record.lastFilter !== null) record.lastFilter = record.filter;
       record.lastBorderColor = record.borderColor;
       record.lastBgImage = record.bg.image;
       if (record.lastBoxShadow !== null) record.lastBoxShadow = record.boxShadow;

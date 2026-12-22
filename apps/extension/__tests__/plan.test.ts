@@ -3,7 +3,7 @@ import { describe, it, expect } from "vitest";
 import {
   parseCornerRadius,
   isElliptical,
-  boxShadowToFilter,
+  outerShadows,
   hasInsetShadow,
   computeElementPlan,
   pseudoEscapesBox,
@@ -99,24 +99,18 @@ describe("isElliptical", () => {
   });
 });
 
-describe("boxShadowToFilter", () => {
-  it("returns null when there is no shadow", () => {
-    expect(boxShadowToFilter("none")).toBeNull();
-    expect(boxShadowToFilter("")).toBeNull();
+describe("outerShadows", () => {
+  it("is empty when there is no outer shadow", () => {
+    expect(outerShadows("none")).toBe("");
+    expect(outerShadows("")).toBe("");
+    expect(outerShadows("rgba(0, 0, 0, 0.5) 0px 0px 4px 0px inset")).toBe("");
+    expect(outerShadows("rgba(0, 0, 0, 0) 0px 0px 0px 3px")).toBe("");
   });
 
-  it("converts an outer shadow to drop-shadow", () => {
-    const out = boxShadowToFilter("rgba(0, 0, 0, 0.5) 2px 4px 6px 0px");
-    expect(out).toBe("drop-shadow(2px 4px 6px rgba(0, 0, 0, 0.5))");
-  });
-
-  it("folds spread into blur", () => {
-    const out = boxShadowToFilter("rgb(0, 0, 0) 0px 0px 4px 2px");
-    expect(out).toBe("drop-shadow(0px 0px 6px rgba(0, 0, 0, 1))");
-  });
-
-  it("ignores inset shadows (they stay inside the clip)", () => {
-    expect(boxShadowToFilter("rgba(0, 0, 0, 0.5) 0px 0px 4px 0px inset")).toBeNull();
+  it("keeps outer layers as the site wrote them, without the inset ones", () => {
+    const soft = "rgba(0, 0, 0, 0.5) 2px 4px 6px 0px";
+    const wide = "oklch(0.32 0 0 / 0.5) 0px 25px 50px -12px";
+    expect(outerShadows(`${soft}, rgba(1, 4, 9, 0.24) 0px 1px 0px 0px inset, ${wide}`)).toBe(`${soft}, ${wide}`);
   });
 
   it("detects an inset layer", () => {
@@ -125,25 +119,17 @@ describe("boxShadowToFilter", () => {
     expect(hasInsetShadow("none")).toBe(false);
   });
 
-  it("skips when spread is too large to approximate", () => {
-    expect(boxShadowToFilter("rgb(0, 0, 0) 0px 0px 2px 10px")).toBe("skip");
+  it.each([
+    ["an avatar ring", "rgba(255, 255, 255, 0.15) 0px 0px 0px 1px"],
+    ["a wide ring", "rgb(0, 0, 0) 0px 0px 2px 10px"],
+    ["an unblurred offset", "rgb(0, 0, 0) 4px 4px 0px 0px"],
+    ["an input ring under a soft shadow", "oklch(0.32 0 0) 0px 0px 0px 1px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px"],
+  ])("skips %s, which is solid where it meets the corner", (_, raw) => {
+    expect(outerShadows(raw)).toBe("skip");
   });
 
-  it("skips spread-only rings (avatar borders) — no drop-shadow equivalent", () => {
-    expect(boxShadowToFilter("rgba(255, 255, 255, 0.15) 0px 0px 0px 1px")).toBe("skip");
-  });
-
-  it("skips oklch spread-only rings (Cloudflare input borders)", () => {
-    expect(
-      boxShadowToFilter(
-        "rgba(0, 0, 0, 0) 0px 0px 0px 0px, oklch(0.32 0 0) 0px 0px 0px 1px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
-      ),
-    ).toBe("skip");
-  });
-
-  it("passes wide-gamut colors through to drop-shadow raw", () => {
-    const out = boxShadowToFilter("oklch(0.32 0 0 / 0.5) 0px 2px 4px 0px");
-    expect(out).toBe("drop-shadow(0px 2px 4px oklch(0.32 0 0 / 0.5))");
+  it("allows an unblurred layer too faint to show the corner", () => {
+    expect(outerShadows("rgba(31, 35, 40, 0.04) 0px 1px 0px 0px")).toBe("rgba(31, 35, 40, 0.04) 0px 1px 0px 0px");
   });
 });
 
@@ -262,7 +248,7 @@ const base: PlanInput = {
   pseudoOutside: false,
   childOutside: false,
   boxShadow: "none",
-  existingFilter: "none",
+  hasFilter: false,
   smoothing: 0.6,
 };
 
@@ -305,7 +291,7 @@ describe("computeElementPlan", () => {
     expect(plan.action).toBe("apply");
     if (plan.action === "apply" && "clipPath" in plan) {
       expect(plan.clipPath).toMatch(/^path\("M /);
-      expect(plan.filter).toBeUndefined();
+      expect(plan.clipPath).not.toContain("evenodd");
     }
   });
 
@@ -419,29 +405,45 @@ describe("computeElementPlan", () => {
     });
   });
 
-  it("converts an outer box-shadow into a drop-shadow filter", () => {
+  it("clips only the corners around an outer shadow, so the shadow stays", () => {
     const plan = computeElementPlan({ ...base, boxShadow: "rgba(0, 0, 0, 0.25) 0px 2px 8px 0px" });
-    expect(plan.action).toBe("apply");
-    if (plan.action === "apply" && "filter" in plan) {
-      expect(plan.filter).toBe("drop-shadow(0px 2px 8px rgba(0, 0, 0, 0.25))");
-    }
+    expect(plan).not.toHaveProperty("boxShadow");
+    if (plan.action !== "apply") throw new Error("skipped");
+    const curve = computeElementPlan(base);
+    expect(plan.clipPath).toMatch(/^path\(evenodd, "M -10000 -10000 /);
+    expect(plan.clipPath).toContain("M 12 0 H 88 A 12 12 0 0 1 100 12 V 28");
+    if (curve.action === "apply") expect(plan.clipPath).toContain(curve.clipPath.slice('path("'.length));
   });
 
-  it("preserves an existing filter after the drop-shadow", () => {
+  it("does the same around the site's own filter", () => {
+    expect(computeElementPlan({ ...base, hasFilter: true })).toMatchObject({
+      clipPath: expect.stringMatching(/^path\(evenodd/),
+    });
+  });
+
+  it("scales radii that don't fit, as the browser does", () => {
     const plan = computeElementPlan({
       ...base,
+      radii: { tl: 9999, tr: 9999, br: 9999, bl: 9999 },
       boxShadow: "rgba(0, 0, 0, 0.25) 0px 2px 8px 0px",
-      existingFilter: "blur(2px)",
     });
-    if (plan.action === "apply" && "filter" in plan) {
-      expect(plan.filter).toBe("drop-shadow(0px 2px 8px rgba(0, 0, 0, 0.25)) blur(2px)");
-    }
+    if (plan.action === "apply") expect(plan.clipPath).toContain("M 20 0 H 80 A 20 20 ");
+    expect(plan.action).toBe("apply");
   });
 
-  it("skips when a shadow spread can't be approximated", () => {
+  it("hides only the inset layer it redraws", () => {
+    const plan = computeElementPlan({
+      ...base,
+      border: uniform(1),
+      boxShadow: "rgba(1, 4, 9, 0.24) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.25) 0px 2px 8px 0px",
+    });
+    expect(plan).toMatchObject({ action: "apply", boxShadow: "rgba(0, 0, 0, 0.25) 0px 2px 8px 0px" });
+  });
+
+  it("skips a shadow that is solid where it meets the corner", () => {
     expect(computeElementPlan({ ...base, boxShadow: "rgb(0, 0, 0) 0px 0px 2px 10px" })).toEqual({
       action: "skip",
-      reason: "shadow-spread",
+      reason: "hard-shadow",
     });
   });
 

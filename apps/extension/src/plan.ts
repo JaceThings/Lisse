@@ -18,7 +18,7 @@ export const MIN_RADIUS = 3;
 export const MIN_SIZE = 8;
 export const MIN_BORDER = 0.5;
 export const MAX_BORDER = 6;
-export const MAX_SHADOW_SPREAD = 4;
+export const MAX_HARD_OPACITY = 0.3;
 
 function resolveLen(token: string, basis: number): number {
   if (token.endsWith("%")) return (parseFloat(token) / 100) * basis;
@@ -102,7 +102,8 @@ export interface PlanInput {
   pseudoOutside: boolean;
   childOutside: boolean;
   boxShadow: string;
-  existingFilter: string;
+  /** The site puts a filter on the element. Its drop shadow or blur also paints outside the box. */
+  hasFilter: boolean;
   smoothing: number;
   pageLeft?: number;
   pageTop?: number;
@@ -121,7 +122,7 @@ export interface BorderLayer {
 
 export type Plan =
   | { action: "skip"; reason: string }
-  | { action: "apply"; clipPath: string; filter?: string; border?: BorderLayer; boxShadow?: string };
+  | { action: "apply"; clipPath: string; border?: BorderLayer; boxShadow?: string };
 
 function hexToRgba(hex: string, opacity: number): string {
   if (!hex.startsWith("#")) return hex;
@@ -136,18 +137,38 @@ export function hasInsetShadow(raw: string): boolean {
   return (parseBoxShadow(raw).innerShadow?.length ?? 0) > 0;
 }
 
-export function boxShadowToFilter(raw: string): string | null | "skip" {
-  const { shadow } = parseBoxShadow(raw);
-  if (!shadow || shadow.length === 0) return null;
-  const parts: string[] = [];
-  for (const s of shadow) {
-    if (Math.abs(s.spread) > MAX_SHADOW_SPREAD) return "skip";
-    if (s.blur === 0 && s.spread !== 0) return "skip";
-    const blur = Math.max(0, s.blur + s.spread);
-    const color = hexToRgba(s.color, s.opacity);
-    parts.push(`drop-shadow(${s.offsetX}px ${s.offsetY}px ${blur}px ${color})`);
-  }
-  return parts.join(" ");
+/**
+ * The outer layers of a computed `box-shadow`, or "skip" when one of them is
+ * solid where it touches the element: the sliver between the round corner and
+ * ours has no shadow in it, and shows against a solid one.
+ */
+export function outerShadows(raw: string): string {
+  const visible = (parseBoxShadow(raw).shadow ?? []).filter((s) => s.opacity > 0);
+  if (visible.length === 0) return "";
+  if (visible.some((s) => s.spread > s.blur || (s.blur < 1 && s.opacity > MAX_HARD_OPACITY))) return "skip";
+  return raw
+    .split(/,(?![^(]*\))/)
+    .map((layer) => layer.trim())
+    .filter((layer) => !/\binset\b/.test(layer))
+    .join(", ");
+}
+
+/** Further out than any shadow reaches, so one that grows on hover isn't cut. */
+const FAR = 10000;
+
+/**
+ * Clips the corners and nothing outside the box, where the element's shadow is.
+ * Even-odd: visible around the round box, hidden between it and the Lisse
+ * curve, visible inside the curve, which never leaves the round box.
+ */
+function clipCornersOnly(d: string, w: number, h: number, { tl, tr, br, bl }: Radii): string {
+  // The browser scales radii that don't fit the same way.
+  const f = Math.min(1, w / (tl + tr), w / (bl + br), h / (tl + bl), h / (tr + br));
+  const [a, b, c, e] = [tl * f, tr * f, br * f, bl * f];
+  const round =
+    `M ${a} 0 H ${w - b} A ${b} ${b} 0 0 1 ${w} ${b} V ${h - c} A ${c} ${c} 0 0 1 ${w - c} ${h} ` +
+    `H ${e} A ${e} ${e} 0 0 1 0 ${h - e} V ${a} A ${a} ${a} 0 0 1 ${a} 0 Z`;
+  return `path(evenodd, "M ${-FAR} ${-FAR} H ${w + FAR} V ${h + FAR} H ${-FAR} Z ${round} ${d}")`;
 }
 
 export function uniformSolidBorder(b: BorderInput): { width: number; color: string } | null {
@@ -267,20 +288,14 @@ export function computeElementPlan(input: PlanInput): Plan {
     bottomRight: { radius: br, smoothing },
     bottomLeft: { radius: bl, smoothing },
   });
-  const clipPath = `path("${d}")`;
 
-  const shadowFilter = boxShadowToFilter(input.boxShadow);
-  if (shadowFilter === "skip") return { action: "skip", reason: "shadow-spread" };
-
-  let filter: string | undefined;
-  if (shadowFilter) {
-    filter = input.existingFilter && input.existingFilter !== "none"
-      ? `${shadowFilter} ${input.existingFilter}`
-      : shadowFilter;
-  }
+  const outer = outerShadows(input.boxShadow);
+  if (outer === "skip") return { action: "skip", reason: "hard-shadow" };
+  const clipPath = outer || input.hasFilter
+    ? clipCornersOnly(d, input.width, input.height, input.radii)
+    : `path("${d}")`;
 
   const plan: Plan = { action: "apply", clipPath };
-  if (filter) plan.filter = filter;
 
   const g = border
     ? snapStroke(
@@ -331,7 +346,7 @@ export function computeElementPlan(input: PlanInput): Plan {
     plan.border = svgLayer(input.width, input.height, extra, input.background);
     plan.border.keepBorderColor = true;
   }
-  if (extra) plan.boxShadow = "none";
+  if (extra) plan.boxShadow = outer || "none";
   return plan;
 }
 
