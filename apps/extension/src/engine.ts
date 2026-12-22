@@ -164,6 +164,24 @@ function bgFromLayer(layer: BorderLayer): BackgroundInput {
   };
 }
 
+function readSite(cs: CSSStyleDeclaration): SiteStyles {
+  return {
+    filter: cs.filter,
+    borderColors: {
+      top: cs.borderTopColor,
+      right: cs.borderRightColor,
+      bottom: cs.borderBottomColor,
+      left: cs.borderLeftColor,
+    },
+    bg: readBg(cs),
+  };
+}
+
+/** Identifies our inline styles on a copy. Not `box-shadow`: a page often sets its own on a drag preview. */
+function writtenKey(s: CSSStyleDeclaration): string {
+  return `${s.clipPath}|${s.filter}|${s.backgroundImage}`;
+}
+
 function writeBg(el: HTMLElement, bg: BackgroundInput) {
   el.style.backgroundImage = bg.image;
   el.style.backgroundOrigin = bg.origin;
@@ -186,6 +204,8 @@ function readRadii(cs: CSSStyleDeclaration, w: number, h: number): { radii: Radi
 export function createEngine(initial: EngineSettings) {
   const settings = { enabled: initial.enabled, smoothing: initial.smoothing ?? DEFAULT_SMOOTHING };
   const applied = new Map<HTMLElement, Applied>();
+  /** The latest records by `writtenKey`. They outlive their elements, because a copy often arrives after its original left. */
+  const written = new Map<string, Omit<Applied, "unobserve">>();
   const seen = new WeakSet<HTMLElement>();
   const queue = new Set<HTMLElement>();
   const observedRoots = new WeakSet<ShadowRoot>();
@@ -214,16 +234,7 @@ export function createEngine(initial: EngineSettings) {
     const { tl, tr, br, bl } = read.radii;
     if (Math.max(tl, tr, br, bl) < MIN_RADIUS) return null;
 
-    const site: SiteStyles = applied.get(el)?.site ?? {
-      filter: cs.filter,
-      borderColors: {
-        top: cs.borderTopColor,
-        right: cs.borderRightColor,
-        bottom: cs.borderBottomColor,
-        left: cs.borderLeftColor,
-      },
-      bg: readBg(cs),
-    };
+    const site = applied.get(el)?.site ?? readSite(cs);
 
     const bgColor = parseColor(cs.backgroundColor);
     const paintsNothing =
@@ -302,7 +313,13 @@ export function createEngine(initial: EngineSettings) {
       writeBg(el, bg);
     }
 
-    const last = {
+    const next = {
+      clipPath: orig.clipPath,
+      filter: orig.filter,
+      borderColor: orig.borderColor,
+      bg: orig.bg,
+      boxShadow: orig.boxShadow,
+      site: result.site,
       lastClip: clipPath,
       lastFilter: filter,
       lastBorderColor: borderColor,
@@ -310,15 +327,30 @@ export function createEngine(initial: EngineSettings) {
       lastBoxShadow: boxShadow,
       lastStyleAttr: el.getAttribute("style"),
     };
-    if (record) Object.assign(record, last);
-    else {
-      applied.set(el, {
-        ...orig,
-        ...last,
-        site: result.site,
-        unobserve: observeResize(el, () => enqueue(el)),
-      });
+    applied.set(el, { ...next, unobserve: record?.unobserve ?? observeResize(el, () => enqueue(el)) });
+    const key = writtenKey(el.style);
+    written.delete(key);
+    written.set(key, next);
+    if (written.size > MAX_STYLED) written.delete(written.keys().next().value!);
+  }
+
+  /**
+   * `cloneNode` and saved markup carry our inline styles along. Read as the
+   * site's own, they get composed again, so every shadow is blurred twice and
+   * every border drawn twice. A copy takes over its original's record instead.
+   */
+  function adoptCopy(el: HTMLElement) {
+    if (applied.has(el) || !el.style.clipPath || !el.isConnected) return;
+    const source = written.get(writtenKey(el.style));
+    if (!source) return;
+    // Another element can match on everything we wrote, so what we left alone is read from the copy.
+    const site = readSite(getComputedStyle(el));
+    if (source.lastFilter !== null) site.filter = source.site.filter;
+    if (source.lastBgImage !== source.bg.image) {
+      site.borderColors = source.site.borderColors;
+      site.bg = source.site.bg;
     }
+    applied.set(el, { ...source, site, unobserve: observeResize(el, () => enqueue(el)) });
   }
 
   function restore(el: HTMLElement, record: Applied) {
@@ -372,6 +404,7 @@ export function createEngine(initial: EngineSettings) {
       return;
     }
     const deadline = performance.now() + FRAME_BUDGET_MS;
+    for (const el of queue) adoptCopy(el);
     const released: HTMLElement[] = [];
     for (const el of queue) {
       const rec = applied.get(el);
