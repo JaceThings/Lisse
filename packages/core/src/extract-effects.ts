@@ -67,7 +67,7 @@ export type BorderStyleSource = Pick<
   | "borderRightStyle" | "borderRightWidth" | "borderRightColor"
   | "borderBottomStyle" | "borderBottomWidth" | "borderBottomColor"
   | "borderLeftStyle" | "borderLeftWidth" | "borderLeftColor"
->;
+> & Partial<Pick<CSSStyleDeclaration, "borderImageSource">>;
 
 /**
  * Read the computed border from an element as a BorderConfig.
@@ -86,6 +86,14 @@ export function parseBorder(
 ): BorderConfig | undefined {
   const style = cs.borderTopStyle;
   if (style === "none" || style === "hidden") return undefined;
+  // A border-image replaces the border's painted style, so leave it to CSS.
+  // happy-dom reports the CSS-wide `initial` keyword for an unset property,
+  // whose initial value is `none`.
+  if (
+    cs.borderImageSource &&
+    cs.borderImageSource !== "none" &&
+    cs.borderImageSource !== "initial"
+  ) return undefined;
 
   // Computed colors are normalized, so comparing the strings is exact.
   for (const side of ["Right", "Bottom", "Left"] as const) {
@@ -223,6 +231,7 @@ export function extractAndStripEffects(el: HTMLElement): ExtractedEffects {
     borderLeftStyle: cs.borderLeftStyle,
     borderLeftWidth: cs.borderLeftWidth,
     borderLeftColor: cs.borderLeftColor,
+    borderImageSource: cs.borderImageSource,
   };
   const boxShadow = cs.boxShadow;
   const paddingTop = parseFloat(cs.paddingTop) || 0;

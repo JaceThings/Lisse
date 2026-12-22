@@ -241,6 +241,23 @@ describe("parseBorder", () => {
     expect(result).toBeDefined();
     expect(result!.style).toBeUndefined();
   });
+
+  it("leaves a border with a border-image in CSS", () => {
+    const base = {
+      borderTopStyle: "solid", borderTopWidth: "4px", borderTopColor: "rgb(255, 0, 0)",
+      borderRightStyle: "solid", borderRightWidth: "4px", borderRightColor: "rgb(255, 0, 0)",
+      borderBottomStyle: "solid", borderBottomWidth: "4px", borderBottomColor: "rgb(255, 0, 0)",
+      borderLeftStyle: "solid", borderLeftWidth: "4px", borderLeftColor: "rgb(255, 0, 0)",
+    };
+    expect(
+      parseBorder(el, { ...base, borderImageSource: "linear-gradient(red, blue)" }),
+    ).toBeUndefined();
+    expect(parseBorder(el, { ...base, borderImageSource: "none" })).toEqual({
+      width: 4,
+      color: "#ff0000",
+      opacity: 1,
+    });
+  });
 });
 
 describe("parseBoxShadow", () => {
