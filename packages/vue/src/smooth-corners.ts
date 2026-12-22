@@ -120,22 +120,17 @@ export const SmoothCorners = defineComponent({
     // Identity-stable effects config: a new object is produced only when the
     // serialized values change, so an unrelated prop change does not churn the
     // reference the composable watches.
-    let effectsCache: EffectsConfig = {
+    const readEffects = (): EffectsConfig => ({
       innerBorder: props.innerBorder,
       outerBorder: props.outerBorder,
       middleBorder: props.middleBorder,
       innerShadow: props.innerShadow,
       shadow: props.shadow,
-    };
+    });
+    let effectsCache: EffectsConfig = readEffects();
     let effectsCacheKey = JSON.stringify(effectsCache);
     const effectsConfig = computed<EffectsConfig>(() => {
-      const next: EffectsConfig = {
-        innerBorder: props.innerBorder,
-        outerBorder: props.outerBorder,
-        middleBorder: props.middleBorder,
-        innerShadow: props.innerShadow,
-        shadow: props.shadow,
-      };
+      const next = readEffects();
       const key = JSON.stringify(next);
       if (key !== effectsCacheKey) {
         effectsCacheKey = key;

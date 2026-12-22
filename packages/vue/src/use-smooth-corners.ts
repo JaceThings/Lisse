@@ -131,14 +131,14 @@ export function useSmoothCorners(
   // Attach or top-up the effects overlay. The anchor is captured once and
   // reused, so a late-arriving shadow piggy-backs on the same ref-counted
   // position. Drop-shadow nodes are created only when a shadow config exists.
-  function ensureHandles(el: HTMLElement, merged: EffectsConfig): boolean {
+  function ensureHandles(el: HTMLElement, merged: EffectsConfig): void {
     if (!attachedAnchor) {
       // A ref aimed at the element itself is ignored: `clip-path` clips its own
       // subtree, so an overlay nested there could never paint an outer border.
       const supplied = unrefOr(effectsOptions?.wrapper, null);
       const wrapper = supplied && supplied !== el ? supplied : null;
       const anchor = wrapper ?? el.parentElement;
-      if (!anchor) return false;
+      if (!anchor) return;
       attachedAnchor = anchor;
       didAcquire = acquirePosition(anchor);
       // An anchor can move the element without resizing it. Runs in the write
@@ -154,7 +154,6 @@ export function useSmoothCorners(
     if (!shadowHandle && merged.shadow) {
       shadowHandle = createDropShadow(attachedAnchor, el);
     }
-    return !!effectsHandle;
   }
 
   function syncAll(measured?: Measured | MeasuredSize) {
@@ -207,18 +206,14 @@ export function useSmoothCorners(
     }
 
     const offset: OverlayOffset = { x: offsetX, y: offsetY };
-    if (effectsHandle) {
-      effectsHandle.update(unref(options), merged, width, height, offset);
-    }
-    if (shadowHandle) {
-      shadowHandle.update(
-        unref(options),
-        merged.shadow ?? DEFAULT_SHADOW,
-        width,
-        height,
-        offset,
-      );
-    }
+    effectsHandle?.update(unref(options), merged, width, height, offset);
+    shadowHandle?.update(
+      unref(options),
+      merged.shadow ?? DEFAULT_SHADOW,
+      width,
+      height,
+      offset,
+    );
   }
 
   // `force` re-attaches even when the element is unchanged, for the autoEffects
@@ -318,26 +313,16 @@ export function useSmoothCorners(
     if (!wiped && !rewritten) return;
     if (extractedResult) {
       if (!wiped) {
-        let boxShadow: string | undefined;
-        if (el.style.boxShadow !== stripped?.[1]) boxShadow = el.style.boxShadow;
-        const pads: Partial<Record<"paddingTop" | "paddingRight" | "paddingBottom" | "paddingLeft", string>> = {};
-        const paddings = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const;
-        for (let i = 0; i < paddings.length; i++) {
-          const p = paddings[i];
-          const value = el.style[p];
-          // An empty padding is a `var()` shorthand hiding its longhands.
-          if (value !== stripped?.[i + 2] && value !== "") pads[p] = value;
-        }
         // Put the author's new state back over the extracted snapshot before
         // re-extracting. Border is not collected: extraction is a mount-time
         // snapshot, and a longhand patched onto the stripped border does not
         // read back as a usable shorthand.
+        const authored = STRIPPED.map((p) => el.style[p]);
         restoreStyles(el, extractedResult.savedStyles);
-        if (boxShadow !== undefined) el.style.boxShadow = boxShadow;
-        for (const p of paddings) {
-          const value = pads[p];
-          if (value !== undefined) el.style[p] = value;
-        }
+        STRIPPED.forEach((p, i) => {
+          // An empty padding is a `var()` shorthand hiding its longhands.
+          if (i > 0 && authored[i] !== stripped![i] && (i === 1 || authored[i] !== "")) el.style[p] = authored[i];
+        });
       }
       // When wiped, the new declaration is entirely the author's; nothing to restore.
       extract(el);
