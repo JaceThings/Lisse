@@ -196,6 +196,27 @@ describe("createSvgEffects", () => {
     expect(cutout!.getAttribute("transform")).toContain("translate(");
   });
 
+  it("leaves no hole when an inset spread covers the box", () => {
+    const handle = createSvgEffects(anchor);
+    handle.update(opts, {
+      innerShadow: {
+        offsetX: 0,
+        offsetY: 0,
+        blur: 0,
+        spread: 12,
+        color: "#000000",
+        opacity: 0.5,
+      },
+    }, 200, 20);
+
+    const svg = anchor.querySelector("svg")!;
+    const isMask = [...svg.querySelectorAll("mask")].find(
+      (m) => m.getAttribute("id")?.includes("ishadow-mask"),
+    )!;
+    const cutout = isMask.querySelector('path[fill="black"]')!;
+    expect(cutout.getAttribute("d")).toBe("");
+  });
+
   it("update() with zero dimensions — no crash, nothing rendered", () => {
     const handle = createSvgEffects(anchor);
     const effects: EffectsConfig = {

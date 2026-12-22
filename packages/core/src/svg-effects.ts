@@ -415,10 +415,11 @@ export function createSvgEffects(anchor: HTMLElement, target: HTMLElement = anch
         // Mask: white rect (visible) + black squircle cutout (hole).
         padMaskAndRect(entry.mask, entry.maskRect, pad, width, height);
 
-        const cutW = Math.max(1, width - spread * 2);
-        const cutH = Math.max(1, height - spread * 2);
+        const cutW = width - spread * 2;
+        const cutH = height - spread * 2;
         const cutOpts = spread !== 0 ? adjustOptions(options, -spread) : options;
-        entry.maskCutout.setAttribute("d", getPath(cutW, cutH, cutOpts, -spread));
+        entry.maskCutout.setAttribute("d",
+          cutW > 0 && cutH > 0 ? getPath(cutW, cutH, cutOpts, -spread) : "");
         entry.maskCutout.setAttribute("transform",
           `translate(${is.offsetX + spread},${is.offsetY + spread})`);
 
