@@ -11,6 +11,8 @@ import { SmoothCorners } from "../src/smooth-corners.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const flushCommit = (): Promise<void> => new Promise((resolve) => queueMicrotask(resolve));
+
 let container: HTMLDivElement;
 let root: Root;
 let h: RuntimeHarness;
@@ -71,7 +73,7 @@ describe("React adapter — runtime harness", () => {
     expect(el.style.clipPath).not.toBe("");
   });
 
-  it("updates the clip-path style when the radius prop changes", () => {
+  it("updates the clip-path style when the radius prop changes", async () => {
     function App({ r }: { r: number }) {
       return <SmoothCorners as="div" autoEffects={false} corners={{ radius: r }} />;
     }
@@ -90,6 +92,7 @@ describe("React adapter — runtime harness", () => {
     act(() => {
       root.render(<App r={32} />);
     });
+    await flushCommit();
     act(() => {
       h.flushRaf();
     });
@@ -295,7 +298,7 @@ describe("React adapter — SSR border-radius fallback teardown", () => {
 });
 
 describe("React adapter — shadowStrategy toggle re-renders the SVG shadow", () => {
-  it("renders the SVG drop-shadow after flipping box-shadow -> svg and back", () => {
+  it("renders the SVG drop-shadow after flipping box-shadow -> svg and back", async () => {
     const shadow = { offsetX: 0, offsetY: 4, blur: 8, spread: 0, color: "#000", opacity: 0.5 };
     function App({ strategy }: { strategy: "svg" | "box-shadow" }) {
       return (
@@ -335,6 +338,7 @@ describe("React adapter — shadowStrategy toggle re-renders the SVG shadow", ()
     act(() => {
       root.render(<App strategy="box-shadow" />);
     });
+    await flushCommit();
     act(() => {
       h.deliverResize(el);
       h.flushRaf();
@@ -345,6 +349,7 @@ describe("React adapter — shadowStrategy toggle re-renders the SVG shadow", ()
     act(() => {
       root.render(<App strategy="svg" />);
     });
+    await flushCommit();
     act(() => {
       h.deliverResize(el);
       h.flushRaf();

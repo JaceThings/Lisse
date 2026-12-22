@@ -28,6 +28,7 @@ export const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffec
 
 interface State {
   el: HTMLElement;
+  latestRef: { current: Latest };
   extracted: ReturnType<typeof extractAndStripEffects> | undefined;
   effectsHandle: ReturnType<typeof createSvgEffects> | undefined;
   shadowHandle: ReturnType<typeof createDropShadow> | undefined;
@@ -139,6 +140,40 @@ function runSync(s: State, latest: Latest, measured?: Measured | MeasuredSize): 
     // shadowHandle is lazy — border-only consumers never mount the drop-shadow SVG.
     s.shadowHandle?.update(latest.options, merged.shadow ?? DEFAULT_SHADOW, width, height, offset);
   }
+}
+
+// Every mounted instance queues its commit sync here, so one microtask can
+// measure all changed elements before any instance writes its clip-path. That
+// keeps a commit at one style recalculation for the whole tree rather than one
+// per squircle, while still re-clipping before the browser paints.
+const commitQueue = new Set<State>();
+let commitFlushScheduled = false;
+
+function flushCommitQueue(): void {
+  commitFlushScheduled = false;
+  const entries = [...commitQueue];
+  commitQueue.clear();
+
+  // READ PASS: snapshot every live element's size before any style write.
+  for (const s of entries) {
+    s.pendingSize ??= getLayoutSize(s.el);
+  }
+
+  // WRITE PASS: apply every clip with the snapshotted measurements.
+  for (const s of entries) {
+    runSync(s, s.latestRef.current, s.pendingSize);
+  }
+}
+
+function queueCommitSync(s: State): void {
+  // A second commit before the microtask runs has superseded whatever the
+  // first one measured: an extraction snapshot from the earlier layout state
+  // can be stale now, so let this flush take a fresh read.
+  if (commitQueue.has(s)) s.pendingSize = undefined;
+  commitQueue.add(s);
+  if (commitFlushScheduled) return;
+  commitFlushScheduled = true;
+  queueMicrotask(flushCommitQueue);
 }
 
 /**
@@ -302,6 +337,7 @@ export function useSmoothCorners(
 
     const s: State = {
       el,
+      latestRef,
       extracted: initialExtracted,
       effectsHandle: undefined,
       shadowHandle: undefined,
@@ -331,6 +367,7 @@ export function useSmoothCorners(
 
     detachRef.current = (restore: boolean) => {
       detachRef.current = undefined;
+      commitQueue.delete(s);
       unobserve();
       s.unobserveAnchor?.();
       s.effectsHandle?.destroy();
@@ -356,12 +393,14 @@ export function useSmoothCorners(
   // Re-sync on EVERY commit, not just option changes: renders that resize
   // the element through style props would otherwise wait for the resize
   // observer, which delivers a frame late — painted as a stale clip
-  // mid-animation (flat corners on WebKit under load). The snapshot memo in
-  // runSync keeps the idle-render cost at a single computed-style read.
+  // mid-animation (flat corners on WebKit under load). Batched in a shared
+  // microtask so all measurements happen before any clip-path write; the
+  // snapshot memo in runSync keeps each idle instance at one computed-style
+  // read.
   useIsoLayoutEffect(() => {
     const s = stateRef.current;
     if (!s) return;
-    runSync(s, latestRef.current);
+    queueCommitSync(s);
   });
 
   // Tear down the SVG drop-shadow handle when the consumer opts out at
@@ -395,6 +434,9 @@ export function useSmoothCorners(
     }
     latestRef.current.onExtractedShadow?.(s.extracted?.effects.shadow);
     s.lastSyncKey = null; // extraction changed the merged effects
+    // The commit effect above already queued this render. Run sync now with
+    // the freshly extracted pending size and cancel the queued duplicate.
+    commitQueue.delete(s);
     runSync(s, latestRef.current);
   }, [autoEffectsKey]);
 }
