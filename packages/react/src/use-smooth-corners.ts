@@ -50,12 +50,10 @@ interface State {
   lastOffsetX: number;
   lastOffsetY: number;
   lastShadow: HTMLElement | null | undefined;
-  // SSR border-radius fallback the wrapper wrote (undefined when the user
-  // supplied their own border-radius). CSS intersects border-radius with the
-  // clip-path, and the rounded rect is a strict subset of the squircle, so the
-  // fallback must be cleared once the clip-path lands or it cancels smoothing
-  // on the element's own background. SSR border-radius fallback cleared from
-  // the element, put back on teardown.
+  // SSR border-radius fallback cleared from the element, put back on teardown.
+  // CSS intersects border-radius with the clip-path, and the rounded rect is a
+  // strict subset of the squircle, so leaving it would cancel smoothing on the
+  // element's own background.
   clearedRadius: string | undefined;
 }
 
