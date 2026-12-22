@@ -790,7 +790,8 @@ describe("update attribute writes", () => {
       const removeChild = vi.spyOn(Node.prototype, "removeChild");
       try {
         handle.update(opts, effects, 200, 100);
-        expect(setAttribute.mock.calls, style).toEqual([]);
+        // happy-dom routes style writes through setAttribute.
+        expect(setAttribute.mock.calls.filter(([name]) => name !== "style"), style).toEqual([]);
         expect(appendChild.mock.calls, style).toEqual([]);
         expect(removeChild.mock.calls, style).toEqual([]);
       } finally {

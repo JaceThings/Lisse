@@ -69,9 +69,8 @@ export function createOverlayPlacer(anchor: HTMLElement, target: HTMLElement) {
     attr(svg, "height", height);
 
     if (target === anchor) {
-      // Each style assignment rewrites the style attribute; skip no-op writes.
-      if (svg.style.left !== "0px") svg.style.left = "0px";
-      if (svg.style.top !== "0px") svg.style.top = "0px";
+      svg.style.left = "0px";
+      svg.style.top = "0px";
       return;
     }
 
@@ -80,10 +79,8 @@ export function createOverlayPlacer(anchor: HTMLElement, target: HTMLElement) {
       ? offset ?? { x: target.offsetLeft, y: target.offsetTop }
       : measureByRects(anchor, target);
 
-    const left = `${x}px`;
-    const top = `${y}px`;
-    if (svg.style.left !== left) svg.style.left = left;
-    if (svg.style.top !== top) svg.style.top = top;
+    svg.style.left = `${x}px`;
+    svg.style.top = `${y}px`;
   };
 }
 

@@ -112,9 +112,9 @@ function updateBorder(
   els: BorderElements,
 ): void {
   if (!config || config.width <= 0 || config.opacity <= 0) {
-    if (els.strokePath.style.display !== "none") els.strokePath.style.display = "none";
+    els.strokePath.style.display = "none";
     els.strokeGroup.removeAttribute("mask");
-    if (els.grooveOverlay.style.display !== "none") els.grooveOverlay.style.display = "none";
+    els.grooveOverlay.style.display = "none";
     removeGradient(els, "main");
     removeGradient(els, "overlay");
     return;
@@ -146,7 +146,7 @@ function updateBorder(
     lineCap = config.lineCap ?? "round";
   }
 
-  if (els.strokePath.style.display !== "") els.strokePath.style.display = "";
+  els.strokePath.style.display = "";
   attr(els.strokePath, "d", d);
   attr(els.strokePath, "stroke", mainStroke);
   attr(els.strokePath, "stroke-width", config.width * m);
@@ -186,13 +186,13 @@ function updateBorder(
     const overlayStroke = resolveStroke(
       style === "groove" ? config.color : dark, els, "overlay",
     );
-    if (els.grooveOverlay.style.display !== "") els.grooveOverlay.style.display = "";
+    els.grooveOverlay.style.display = "";
     attr(els.grooveOverlay, "d", d);
     attr(els.grooveOverlay, "stroke", overlayStroke);
     attr(els.grooveOverlay, "stroke-width", config.width * m / 2);
     attr(els.grooveOverlay, "stroke-opacity", config.opacity);
   } else {
-    if (els.grooveOverlay.style.display !== "none") els.grooveOverlay.style.display = "none";
+    els.grooveOverlay.style.display = "none";
     removeGradient(els, "overlay");
   }
 }
@@ -417,11 +417,11 @@ export function createSvgEffects(anchor: HTMLElement, target: HTMLElement = anch
         const entry = innerShadowPool[i];
 
         if (is.opacity <= 0) {
-          if (entry.rect.style.display !== "none") entry.rect.style.display = "none";
+          entry.rect.style.display = "none";
           continue;
         }
 
-        if (entry.rect.style.display !== "") entry.rect.style.display = "";
+        entry.rect.style.display = "";
 
         const spread = is.spread;
         const pad = Math.max(is.blur * 3, 20) + Math.max(Math.abs(is.offsetX), Math.abs(is.offsetY)) + Math.abs(spread);

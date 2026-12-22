@@ -102,7 +102,7 @@ export function createDropShadow(anchor: HTMLElement, target: HTMLElement = anch
 
       const hasVisible = width > 0 && height > 0 && arr.some((s) => s.opacity > 0);
       if (!hasVisible) {
-        if (svg.style.display !== "none") svg.style.display = "none";
+        svg.style.display = "none";
         return;
       }
 
@@ -120,7 +120,7 @@ export function createDropShadow(anchor: HTMLElement, target: HTMLElement = anch
         const entry = pool[arr.length - 1 - i];
 
         if (s.opacity <= 0) {
-          if (entry.pathEl.style.display !== "none") entry.pathEl.style.display = "none";
+          entry.pathEl.style.display = "none";
           continue;
         }
 
@@ -129,12 +129,12 @@ export function createDropShadow(anchor: HTMLElement, target: HTMLElement = anch
         const shadowHeight = height + spread * 2;
 
         if (shadowWidth <= 0 || shadowHeight <= 0) {
-          if (entry.pathEl.style.display !== "none") entry.pathEl.style.display = "none";
+          entry.pathEl.style.display = "none";
           continue;
         }
 
         anyVisible = true;
-        if (entry.pathEl.style.display !== "") entry.pathEl.style.display = "";
+        entry.pathEl.style.display = "";
 
         const colour = hexToRgb(s.color);
 
@@ -154,8 +154,7 @@ export function createDropShadow(anchor: HTMLElement, target: HTMLElement = anch
         }
       }
 
-      const display = anyVisible ? "" : "none";
-      if (svg.style.display !== display) svg.style.display = display;
+      svg.style.display = anyVisible ? "" : "none";
     },
     destroy() {
       svg.remove();
