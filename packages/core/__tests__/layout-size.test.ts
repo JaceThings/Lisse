@@ -61,4 +61,52 @@ describe("getLayoutSize", () => {
     ).toEqual({ width: 140, height: 50 });
     expect(gcs).not.toHaveBeenCalled();
   });
+
+  it("adds the scrollbar gutter of a content-box scroll container", () => {
+    const el = document.createElement("div");
+    stub(el, 200, 100);
+    Object.defineProperty(el, "clientWidth", { value: 185, configurable: true });
+    Object.defineProperty(el, "clientHeight", { value: 100, configurable: true });
+
+    expect(
+      getLayoutSize(el, {
+        width: "185px",
+        height: "100px",
+        boxSizing: "content-box",
+        paddingTop: "0px",
+        paddingRight: "0px",
+        paddingBottom: "0px",
+        paddingLeft: "0px",
+        borderTopWidth: "0px",
+        borderRightWidth: "0px",
+        borderBottomWidth: "0px",
+        borderLeftWidth: "0px",
+        overflowY: "auto",
+      }),
+    ).toEqual({ width: 200, height: 100 });
+  });
+
+  it("ignores a sub-pixel gutter from rounding", () => {
+    const el = document.createElement("div");
+    stub(el, 102, 102);
+    Object.defineProperty(el, "clientWidth", { value: 100, configurable: true });
+    Object.defineProperty(el, "clientHeight", { value: 100, configurable: true });
+
+    const result = getLayoutSize(el, {
+      width: "100px",
+      height: "100px",
+      boxSizing: "content-box",
+      paddingTop: "0px",
+      paddingRight: "0px",
+      paddingBottom: "0px",
+      paddingLeft: "0px",
+      borderTopWidth: "0.667px",
+      borderRightWidth: "0.667px",
+      borderBottomWidth: "0.667px",
+      borderLeftWidth: "0.667px",
+      overflowY: "auto",
+    });
+    expect(result.width).toBeCloseTo(100 + 1.334);
+    expect(result.height).toBeCloseTo(100 + 1.334);
+  });
 });

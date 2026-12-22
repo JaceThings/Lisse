@@ -72,3 +72,31 @@ describe("commit-time re-clip (no resize observer involved)", () => {
     expect(readClipPathD()).toBe(generatePath(300, 80, corners));
   });
 });
+
+describe("fallback border-radius sync", () => {
+  it("clears the fallback radius when the consumer drops its own", () => {
+    const corners = { radius: 16, smoothing: 0.6 };
+    function Tester({ own }: { own: boolean }) {
+      return (
+        <SmoothCorners
+          as="div"
+          autoEffects={false}
+          corners={corners}
+          style={own ? { borderRadius: 4 } : undefined}
+        />
+      );
+    }
+
+    act(() => {
+      root.render(<Tester own />);
+    });
+    const el = container.querySelector<HTMLElement>("[data-slot='smooth-corners']")!;
+    expect(el.style.borderRadius).toBe("4px");
+
+    stubLayout(el, 200, 80);
+    act(() => {
+      root.render(<Tester own={false} />);
+    });
+    expect(el.style.borderRadius).toBe("");
+  });
+});

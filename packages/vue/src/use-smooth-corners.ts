@@ -2,7 +2,9 @@ import {
   watch,
   computed,
   onMounted,
-  onBeforeUnmount,
+  onUpdated,
+  onUnmounted,
+  getCurrentInstance,
   unref,
   type Ref,
   type MaybeRef,
@@ -61,6 +63,8 @@ function unrefOr<T, D>(r: MaybeRef<T> | undefined, fallback: D): T | D {
   return r !== undefined ? unref(r) : fallback;
 }
 
+const STRIPPED = ["border", "boxShadow", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const;
+
 // Applies a smooth-cornered clip-path to a template ref, reactive to option
 // changes and auto-resizing via a shared ResizeObserver.
 export function useSmoothCorners(
@@ -77,6 +81,12 @@ export function useSmoothCorners(
   let effectsHandle: ReturnType<typeof createSvgEffects> | undefined;
   let shadowHandle: ReturnType<typeof createDropShadow> | undefined;
   let extractedResult: ReturnType<typeof extractAndStripEffects> | undefined;
+  // Inline values read back right after extraction, so a re-render that
+  // rewrites them (Vue re-patches every style key) can be detected.
+  let stripped: string[] | undefined;
+  // The clip-path read back right after syncAll writes it; a re-render with a
+  // string `style` replaces cssText and clears it to "".
+  let appliedClip = "";
   // Captured at attach so cleanup releases the same element we acquired on,
   // even if the target is reparented before unmount.
   let attachedAnchor: HTMLElement | null = null;
@@ -111,17 +121,25 @@ export function useSmoothCorners(
   );
   const syncKey = computed(() => `${optionsKey.value}|${effectsKey.value}`);
 
+  // Read the inline values back right after extraction so a later re-render
+  // rewriting them can be detected.
+  function extract(el: HTMLElement) {
+    extractedResult = extractAndStripEffects(el);
+    pendingSize = extractedResult.size;
+    stripped = STRIPPED.map((p) => el.style[p]);
+  }
+
   // Attach or top-up the effects overlay. The anchor is captured once and
   // reused, so a late-arriving shadow piggy-backs on the same ref-counted
   // position. Drop-shadow nodes are created only when a shadow config exists.
-  function ensureHandles(el: HTMLElement, merged: EffectsConfig): boolean {
+  function ensureHandles(el: HTMLElement, merged: EffectsConfig): void {
     if (!attachedAnchor) {
       // A ref aimed at the element itself is ignored: `clip-path` clips its own
       // subtree, so an overlay nested there could never paint an outer border.
       const supplied = unrefOr(effectsOptions?.wrapper, null);
       const wrapper = supplied && supplied !== el ? supplied : null;
       const anchor = wrapper ?? el.parentElement;
-      if (!anchor) return false;
+      if (!anchor) return;
       attachedAnchor = anchor;
       didAcquire = acquirePosition(anchor);
       // An anchor can move the element without resizing it. Runs in the write
@@ -137,23 +155,28 @@ export function useSmoothCorners(
     if (!shadowHandle && merged.shadow) {
       shadowHandle = createDropShadow(attachedAnchor, el);
     }
-    return !!effectsHandle;
   }
 
   function syncAll(measured?: Measured | MeasuredSize) {
-    const el = unref(target);
+    const el = attachedEl;
     if (!el) return;
     const size = measured ?? pendingSize ?? getLayoutSize(el);
     pendingSize = undefined;
     const { width, height } = size;
     if (width <= 0 || height <= 0) return;
 
+    const merged = mergeEffects(extractedResult, unrefOr(effectsOptions?.effects, undefined));
+    // A handle created now also positions its anchor for the first time, so a
+    // flush measured before that has stale offsets.
+    const anchored = effectsHandle !== undefined;
+    if (hasEffects(merged)) ensureHandles(el, merged);
+
     // In the guard because an anchor can move the element without resizing it;
     // threaded from the read pass so it never becomes a write-pass layout read.
     // A size threaded out of extraction carries no offsets on purpose —
     // `offsetLeft`/`offsetTop` are not computed-style reads, so taking them
     // directly here costs nothing this pass was trying to save.
-    const placed = measured && "offsetLeft" in measured ? measured : undefined;
+    const placed = anchored && measured && "offsetLeft" in measured ? measured : undefined;
     const offsetX = effectsHandle ? (placed?.offsetLeft ?? el.offsetLeft) : 0;
     const offsetY = effectsHandle ? (placed?.offsetTop ?? el.offsetTop) : 0;
 
@@ -169,6 +192,7 @@ export function useSmoothCorners(
     lastOffsetY = offsetY;
 
     el.style.clipPath = generateClipPath(width, height, unref(options));
+    appliedClip = el.style.clipPath;
     el.setAttribute("data-state", "ready");
 
     // The clip-path is the silhouette now; drop the SSR border-radius fallback
@@ -182,21 +206,15 @@ export function useSmoothCorners(
       effectsOptions.clipPathApplied.value = true;
     }
 
-    const merged = mergeEffects(extractedResult, unrefOr(effectsOptions?.effects, undefined));
-    if (hasEffects(merged)) ensureHandles(el, merged);
     const offset: OverlayOffset = { x: offsetX, y: offsetY };
-    if (effectsHandle) {
-      effectsHandle.update(unref(options), merged, width, height, offset);
-    }
-    if (shadowHandle) {
-      shadowHandle.update(
-        unref(options),
-        merged.shadow ?? DEFAULT_SHADOW,
-        width,
-        height,
-        offset,
-      );
-    }
+    effectsHandle?.update(unref(options), merged, width, height, offset);
+    shadowHandle?.update(
+      unref(options),
+      merged.shadow ?? DEFAULT_SHADOW,
+      width,
+      height,
+      offset,
+    );
   }
 
   // `force` re-attaches even when the element is unchanged, for the autoEffects
@@ -222,8 +240,7 @@ export function useSmoothCorners(
     // Auto-extract CSS effects before first sync so handles are created with
     // the merged config on the first observeResize tick.
     if (unrefOr(effectsOptions?.autoEffects, true)) {
-      extractedResult = extractAndStripEffects(el);
-      pendingSize = extractedResult.size;
+      extract(el);
     }
 
     // Eager handle creation so the overlay exists before the resize observer's
@@ -249,6 +266,8 @@ export function useSmoothCorners(
       restoreStyles(attachedEl, extractedResult.savedStyles);
     }
     extractedResult = undefined;
+    stripped = undefined;
+    appliedClip = "";
 
     if (didAcquire && attachedAnchor) {
       releasePosition(attachedAnchor);
@@ -284,6 +303,37 @@ export function useSmoothCorners(
     savedClipPath = undefined;
   }
 
+  // Vue re-patches every key of an object `style` on each re-render, and
+  // replaces cssText for a string `style`, so our stripped declarations (and a
+  // string style's clip-path) come back authored. Reclaim them.
+  function reclaimStyles() {
+    const el = attachedEl;
+    if (!el) return;
+    // `<Teleport>` can move the element without replacing it.
+    if (attachedAnchor && !attachedAnchor.contains(el)) return setup(true);
+    const wiped = appliedClip !== "" && el.style.clipPath === "";
+    const rewritten = !!stripped && STRIPPED.some((p, i) => el.style[p] !== stripped![i]);
+    if (!wiped && !rewritten) return;
+    if (extractedResult) {
+      if (!wiped) {
+        // Put the author's new state back over the extracted snapshot before
+        // re-extracting. Border is not collected: extraction is a mount-time
+        // snapshot, and a longhand patched onto the stripped border does not
+        // read back as a usable shorthand.
+        const authored = STRIPPED.map((p) => el.style[p]);
+        restoreStyles(el, extractedResult.savedStyles);
+        STRIPPED.forEach((p, i) => {
+          // An empty padding is a `var()` shorthand hiding its longhands.
+          if (i > 0 && authored[i] !== stripped![i] && (i === 1 || authored[i] !== "")) el.style[p] = authored[i];
+        });
+      }
+      // When wiped, the new declaration is entirely the author's; nothing to restore.
+      extract(el);
+    }
+    lastSyncKey = null;
+    syncAll();
+  }
+
   // Wrapped so the watcher's (newValue, oldValue) args aren't mistaken for
   // `force`.
   watch(() => unref(target), () => setup());
@@ -301,5 +351,19 @@ export function useSmoothCorners(
   }
 
   onMounted(() => setup());
-  onBeforeUnmount(cleanup);
+  onUpdated(reclaimStyles);
+  // A leave transition keeps the element on screen after its component is gone,
+  // so the clip and overlay stay until it leaves the document. An element from
+  // outside the component isn't leaving and is released right away.
+  const instance = getCurrentInstance();
+  onUnmounted(() => {
+    const el = attachedEl;
+    if (!el?.isConnected || !(instance?.vnode.el as Node | null)?.contains(el)) return cleanup();
+    const observer = new MutationObserver(() => {
+      if (el.isConnected) return;
+      observer.disconnect();
+      cleanup();
+    });
+    observer.observe(el.getRootNode(), { childList: true, subtree: true });
+  });
 }

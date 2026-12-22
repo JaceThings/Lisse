@@ -41,8 +41,8 @@ export function smoothCorners(
   }
   let currentSyncKey = computeSyncKey();
 
-  // attachedAnchor is captured once and reused, so reparenting the node
-  // can't strand the SVG overlay on the old parent or leak its ref-count.
+  // The anchor the overlay is currently mounted on; detachEffects releases it
+  // when the node moves to a new parent.
   let effectsHandle: ReturnType<typeof createSvgEffects> | undefined;
   let shadowHandle: ReturnType<typeof createDropShadow> | undefined;
   let extractedResult: ReturnType<typeof extractAndStripEffects> | undefined;
@@ -117,10 +117,29 @@ export function smoothCorners(
   let lastOffsetX = 0;
   let lastOffsetY = 0;
 
+  function detachEffects(): void {
+    unobserveAnchor?.();
+    unobserveAnchor = undefined;
+    effectsHandle?.destroy();
+    effectsHandle = undefined;
+    shadowHandle?.destroy();
+    shadowHandle = undefined;
+    if (didAcquire && attachedAnchor) {
+      releasePosition(attachedAnchor);
+    }
+    attachedAnchor = null;
+    didAcquire = false;
+    lastSyncKey = null;
+  }
+
   // size comes from the resize flush's read pass; update() passes nothing and
   // takes the one-shot pendingSize extraction already measured, falling back to
   // its own read when there is none left to consume.
   function apply(measured?: Measured | MeasuredSize) {
+    // The node can be moved, e.g. by a portal action on the same element.
+    if (attachedAnchor && !attachedAnchor.contains(node)) detachEffects();
+    const anchored = attachedAnchor !== null;
+    attachEffects();
     const size = measured ?? pendingSize ?? getLayoutSize(node);
     pendingSize = undefined;
     const { width, height } = size;
@@ -130,11 +149,12 @@ export function smoothCorners(
     // threaded from the read pass so it never becomes a write-pass layout read.
     // A size threaded out of extraction carries no offsets on purpose —
     // `offsetLeft`/`offsetTop` are not computed-style reads, so taking them
-    // directly here costs nothing this pass was trying to save.
-    const placed = measured && "offsetLeft" in measured ? measured : undefined;
-    const anchored = attachedAnchor !== null;
-    const offsetX = anchored ? (placed?.offsetLeft ?? node.offsetLeft) : 0;
-    const offsetY = anchored ? (placed?.offsetTop ?? node.offsetTop) : 0;
+    // directly here costs nothing this pass was trying to save. A handle
+    // created by attachEffects just now positions its anchor for the first
+    // time, so a flush measured before that has stale offsets.
+    const placed = anchored && measured && "offsetLeft" in measured ? measured : undefined;
+    const offsetX = attachedAnchor !== null ? (placed?.offsetLeft ?? node.offsetLeft) : 0;
+    const offsetY = attachedAnchor !== null ? (placed?.offsetTop ?? node.offsetTop) : 0;
 
     const key = currentSyncKey;
     if (
@@ -162,6 +182,26 @@ export function smoothCorners(
 
   const unobserve = observeResize(node, apply);
 
+  // A reactive `style` string compiles to `style.cssText = …`, which wipes the
+  // clip-path and the border strip on every change; an action has no
+  // after-update hook, so watch the attribute. Our own writes leave through
+  // the clip-path check.
+  let styleObserver: MutationObserver | undefined;
+  if (typeof MutationObserver !== "undefined") {
+    styleObserver = new MutationObserver(() => {
+      if (lastWidth === 0 || node.style.clipPath !== "") return;
+      if (extractedResult) {
+        // Drop the old snapshot without restoring: the new declaration is
+        // entirely the author's.
+        extractedResult = undefined;
+        setAutoExtraction(true);
+      }
+      lastSyncKey = null;
+      apply();
+    });
+    styleObserver.observe(node, { attributes: true, attributeFilter: ["style"] });
+  }
+
   return {
     update(newConfig: SmoothCornersConfig) {
       currentOptions = newConfig.corners;
@@ -175,32 +215,24 @@ export function smoothCorners(
         lastSyncKey = null;
       }
 
-      attachEffects();
-
       apply();
     },
     destroy() {
       unobserve();
+      styleObserver?.disconnect();
+      styleObserver = undefined;
       unobserveAnchor?.();
       unobserveAnchor = undefined;
       node.style.clipPath = savedClipPath;
       node.removeAttribute("data-slot");
       node.removeAttribute("data-state");
-      effectsHandle?.destroy();
-      effectsHandle = undefined;
-      shadowHandle?.destroy();
-      shadowHandle = undefined;
+      detachEffects();
       if (extractedResult) {
         restoreStyles(node, extractedResult.savedStyles);
         extractedResult = undefined;
       }
       // Nothing may consume a size measured before the styles were restored.
       pendingSize = undefined;
-      if (didAcquire && attachedAnchor) {
-        releasePosition(attachedAnchor);
-      }
-      attachedAnchor = null;
-      didAcquire = false;
     },
   };
 }

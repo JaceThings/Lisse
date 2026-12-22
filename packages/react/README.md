@@ -437,7 +437,7 @@ When disabled, CSS borders and shadows are left untouched and no automatic extra
 | `dashed`, `dotted`, `double`, `groove`, `ridge` | Supported. Extracted from CSS and rendered as SVG equivalents. |
 | `inset`, `outset` border styles | Not replicated. Rendered as solid. |
 | Multiple `box-shadow` layers | All shadow layers are extracted and rendered. Each outer shadow becomes a `shadow` entry and each inset shadow becomes an `innerShadow` entry. |
-| `border-image` | Not detected. May be misread as a solid border and stripped incorrectly. |
+| `border-image` | Not extracted; the border is left in CSS. |
 | Gradient borders via CSS | CSS gradient borders (e.g. `border-image`) cannot be auto-extracted because `getComputedStyle` does not expose gradient data as structured values. Use the `GradientConfig` type on `BorderConfig.color` instead. |
 | `outline` | Not read or stripped. Outlines are painted outside the border box and are not part of `clip-path`, so they remain visible but follow the rectangular bounding box rather than the squircle shape. |
 

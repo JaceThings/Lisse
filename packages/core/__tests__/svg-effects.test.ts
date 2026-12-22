@@ -86,6 +86,24 @@ describe("createSvgEffects", () => {
     expect(filter1.getAttribute("id")).not.toBe(filter2.getAttribute("id"));
   });
 
+  it("two copies of the module mint different ids", async () => {
+    vi.resetModules();
+    const first = await import("../src/svg-effects.js");
+    vi.resetModules();
+    const second = await import("../src/svg-effects.js");
+
+    const anchor1 = document.createElement("div");
+    const anchor2 = document.createElement("div");
+    document.body.appendChild(anchor1);
+    document.body.appendChild(anchor2);
+    first.createSvgEffects(anchor1);
+    second.createSvgEffects(anchor2);
+
+    const clip1 = anchor1.querySelector("clipPath")!.getAttribute("id");
+    const clip2 = anchor2.querySelector("clipPath")!.getAttribute("id");
+    expect(clip1).not.toBe(clip2);
+  });
+
   it("update() with visible inner border — stroke path displayed", () => {
     const handle = createSvgEffects(anchor);
     const effects: EffectsConfig = {
@@ -194,6 +212,27 @@ describe("createSvgEffects", () => {
     expect(cutout).not.toBeNull();
     expect(cutout!.getAttribute("d")).toBeTruthy();
     expect(cutout!.getAttribute("transform")).toContain("translate(");
+  });
+
+  it("leaves no hole when an inset spread covers the box", () => {
+    const handle = createSvgEffects(anchor);
+    handle.update(opts, {
+      innerShadow: {
+        offsetX: 0,
+        offsetY: 0,
+        blur: 0,
+        spread: 12,
+        color: "#000000",
+        opacity: 0.5,
+      },
+    }, 200, 20);
+
+    const svg = anchor.querySelector("svg")!;
+    const isMask = [...svg.querySelectorAll("mask")].find(
+      (m) => m.getAttribute("id")?.includes("ishadow-mask"),
+    )!;
+    const cutout = isMask.querySelector('path[fill="black"]')!;
+    expect(cutout.getAttribute("d")).toBe("");
   });
 
   it("update() with zero dimensions — no crash, nothing rendered", () => {
@@ -360,6 +399,48 @@ describe("border styles", () => {
     expect(group.getAttribute("mask")).toBeNull();
   });
 
+  it("double inner border knocks out only the middle third", () => {
+    const handle = createSvgEffects(anchor);
+    handle.update(opts, {
+      innerBorder: { width: 6, color: "#0000ff", opacity: 1, style: "double" },
+    }, 200, 100);
+
+    const svg = anchor.querySelector("svg")!;
+    const stroke = visibleInnerStroke(svg)!;
+    const maskId = stroke.parentElement!.getAttribute("mask")!.match(/url\(#(.+)\)/)![1];
+    const mask = svg.querySelector(`#${maskId}`)!;
+    const knockout = mask.querySelector('path[stroke="black"]')!;
+    const restore = mask.querySelector('path[stroke="white"]')!;
+    expect(knockout.getAttribute("stroke-width")).toBe("8");
+    expect(restore.getAttribute("stroke-width")).toBe("4");
+    expect(restore.getAttribute("d")).toBe(knockout.getAttribute("d"));
+    expect(restore.getAttribute("d")).toBeTruthy();
+    expect(
+      knockout.compareDocumentPosition(restore) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("double outer border knocks out only the middle third", () => {
+    const handle = createSvgEffects(anchor);
+    handle.update(opts, {
+      outerBorder: { width: 6, color: "#0000ff", opacity: 1, style: "double" },
+    }, 200, 100);
+
+    const svg = anchor.querySelector("svg")!;
+    const stroke = visibleOuterStroke(svg)!;
+    const maskId = stroke.parentElement!.getAttribute("mask")!.match(/url\(#(.+)\)/)![1];
+    const mask = svg.querySelector(`#${maskId}`)!;
+    const knockout = mask.querySelector('path[stroke="black"]')!;
+    const restore = mask.querySelector('path[stroke="white"]')!;
+    expect(knockout.getAttribute("stroke-width")).toBe("8");
+    expect(restore.getAttribute("stroke-width")).toBe("4");
+    expect(restore.getAttribute("d")).toBe(knockout.getAttribute("d"));
+    expect(restore.getAttribute("d")).toBeTruthy();
+    expect(
+      knockout.compareDocumentPosition(restore) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("groove inner border shows overlay with original color and darkens base", () => {
     const handle = createSvgEffects(anchor);
     const effects: EffectsConfig = {
@@ -447,6 +528,27 @@ describe("border styles", () => {
     const outerStroke = visibleOuterStroke(svg);
     expect(outerStroke).not.toBeUndefined();
     expect(outerStroke!.getAttribute("stroke-dasharray")).toBe("9 6");
+  });
+
+  it("strokes a mixed-radius border without the spur", () => {
+    const mixed: SmoothCornerOptions = {
+      topLeft: 30,
+      topRight: 30,
+      bottomRight: 0,
+      bottomLeft: 0,
+    };
+    const handle = createSvgEffects(anchor);
+    handle.update(mixed, {
+      outerBorder: { width: 3, color: "#ff0000", opacity: 1 },
+    }, 200, 100);
+
+    const svg = anchor.querySelector("svg")!;
+    const outerStroke = visibleOuterStroke(svg)!;
+    expect(outerStroke.getAttribute("d")).not.toContain("L 200.0000 0.0000");
+    const clipShapePath = svg.querySelector("clipPath path")!;
+    expect(clipShapePath.getAttribute("d")).toBe(
+      generatePathModule.generatePath(200, 100, mixed),
+    );
   });
 });
 
@@ -598,6 +700,29 @@ describe("gradient borders", () => {
     const innerStroke = visibleInnerStroke(svg);
     expect(innerStroke!.getAttribute("stroke")).toMatch(/^url\(#/);
   });
+
+  it("replaces the gradient element when the type switches", () => {
+    const handle = createSvgEffects(anchor);
+    const svg = anchor.querySelector("svg")!;
+    const paint = (color: LinearGradientConfig | RadialGradientConfig) => {
+      handle.update(opts, {
+        innerBorder: { width: 2, color, opacity: 1 },
+      }, 200, 100);
+      const stroke = visibleInnerStroke(svg)!;
+      const id = stroke.getAttribute("stroke")!.match(/url\(#(.+)\)/)![1];
+      return svg.querySelector(`#${id}`)!;
+    };
+
+    const first = paint(linearGrad);
+    expect(first.localName).toBe("linearGradient");
+
+    const second = paint(radialGrad);
+    expect(second.localName).toBe("radialGradient");
+
+    const third = paint(linearGrad);
+    expect(third.localName).toBe("linearGradient");
+    expect(third.hasAttribute("cx")).toBe(false);
+  });
 });
 
 describe("generatePath memoisation across update dispatches", () => {
@@ -670,6 +795,53 @@ describe("generatePath memoisation across update dispatches", () => {
     const secondStroke = visibleInnerStroke(svg)!.getAttribute("d");
     expect(secondStroke).not.toBe(firstStroke);
     expect(spy).toHaveBeenCalled();
+  });
+});
+
+describe("update attribute writes", () => {
+  it("an identical update writes no attributes", () => {
+    const gradient: LinearGradientConfig = {
+      type: "linear",
+      angle: 90,
+      stops: [
+        { offset: 0, color: "#ff0000" },
+        { offset: 1, color: "#0000ff" },
+      ],
+    };
+    const styles = ["solid", "dashed", "dotted", "double", "groove", "ridge"] as const;
+
+    for (const style of styles) {
+      const handle = createSvgEffects(anchor);
+      const effects: EffectsConfig = {
+        innerBorder: { width: 6, color: gradient, opacity: 1, style },
+        outerBorder: { width: 6, color: gradient, opacity: 1, style },
+        innerShadow: {
+          offsetX: 0,
+          offsetY: 2,
+          blur: 4,
+          spread: 1,
+          color: "#000000",
+          opacity: 0.5,
+        },
+      };
+      handle.update(opts, effects, 200, 100);
+
+      const setAttribute = vi.spyOn(Element.prototype, "setAttribute");
+      const appendChild = vi.spyOn(Node.prototype, "appendChild");
+      const removeChild = vi.spyOn(Node.prototype, "removeChild");
+      try {
+        handle.update(opts, effects, 200, 100);
+        // happy-dom routes style writes through setAttribute.
+        expect(setAttribute.mock.calls.filter(([name]) => name !== "style"), style).toEqual([]);
+        expect(appendChild.mock.calls, style).toEqual([]);
+        expect(removeChild.mock.calls, style).toEqual([]);
+      } finally {
+        setAttribute.mockRestore();
+        appendChild.mockRestore();
+        removeChild.mockRestore();
+        handle.destroy();
+      }
+    }
   });
 });
 

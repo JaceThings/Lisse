@@ -18,7 +18,13 @@ export type LayoutStyleSource = Pick<
   | "borderRightWidth"
   | "borderBottomWidth"
   | "borderLeftWidth"
->;
+> & Partial<Pick<CSSStyleDeclaration, "overflowY">>;
+
+/**
+ * Offset parents read by the running resize flush while layout is clean;
+ * empty outside a flush.
+ */
+export const flushOffsetParents = new Map<Element, Element | null>();
 
 /**
  * Read an element's border-box in CSS pixels with float precision,
@@ -64,5 +70,19 @@ export function getLayoutSize(
   const bdrX = (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0);
   const bdrY = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
 
-  return { width: w + padX + bdrX, height: h + padY + bdrY };
+  // Computed width/height are the content box and exclude a classic scrollbar,
+  // so a scroll container would measure short and its clip would cut the
+  // scrollbar off. A scroll container computes both axes non-visible, so one
+  // axis is enough to detect one. offset*/client* are integer-rounded, so a
+  // fractional border can fake a gutter up to 1px; ignore anything that small.
+  let gutterX = 0;
+  let gutterY = 0;
+  if (cs.overflowY && cs.overflowY !== "visible" && cs.overflowY !== "clip") {
+    const gx = el.offsetWidth - el.clientWidth - bdrX;
+    const gy = el.offsetHeight - el.clientHeight - bdrY;
+    if (gx > 1) gutterX = gx;
+    if (gy > 1) gutterY = gy;
+  }
+
+  return { width: w + padX + bdrX + gutterX, height: h + padY + bdrY + gutterY };
 }

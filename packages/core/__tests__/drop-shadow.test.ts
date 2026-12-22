@@ -75,6 +75,60 @@ describe("createDropShadow", () => {
     expect(anchor.style.isolation).toBe("auto");
   });
 
+  it("destroying twice keeps a sibling handle's isolation", () => {
+    const a = createDropShadow(anchor);
+    const b = createDropShadow(anchor);
+    expect(anchor.style.isolation).toBe("isolate");
+
+    a.destroy();
+    a.destroy();
+    expect(anchor.style.isolation).toBe("isolate");
+
+    b.destroy();
+    expect(anchor.style.isolation).toBe("");
+  });
+
+  it("releases isolation while there is no shadow and takes it back", () => {
+    const handle = createDropShadow(anchor);
+    const shadow: ShadowConfig = {
+      offsetX: 0,
+      offsetY: 0,
+      blur: 4,
+      spread: 0,
+      color: "#000",
+      opacity: 1,
+    };
+    const update = () => handle.update(opts, shadow, 200, 100);
+
+    update();
+    expect(anchor.style.isolation).toBe("isolate");
+
+    handle.update(opts, DEFAULT_SHADOW, 200, 100);
+    expect(anchor.style.isolation).toBe("");
+
+    update();
+    expect(anchor.style.isolation).toBe("isolate");
+
+    handle.destroy();
+    expect(anchor.style.isolation).toBe("");
+
+    update();
+    expect(anchor.style.isolation).toBe("");
+  });
+
+  it("keeps isolation for a shadow at opacity 0", () => {
+    const handle = createDropShadow(anchor);
+    handle.update(opts, {
+      offsetX: 0,
+      offsetY: 0,
+      blur: 4,
+      spread: 0,
+      color: "#000",
+      opacity: 0,
+    }, 200, 100);
+    expect(anchor.style.isolation).toBe("isolate");
+  });
+
   it("SVG has correct z-index:-1 positioning", () => {
     createDropShadow(anchor);
     const svg = anchor.querySelector("svg")!;

@@ -582,7 +582,7 @@ restoreStyles(el, savedStyles); // CSS border and box-shadow are restored
 | Per-side borders | Only extracted when all four sides match. A non-uniform border is left as CSS (and clipped by the squircle). | The SVG overlay renders a uniform border along a single squircle path; per-side variation is not possible. |
 | `dashed`, `dotted`, `double`, `groove`, `ridge` | Supported. Extracted from CSS and rendered as SVG equivalents. |  |
 | `inset`, `outset` border styles | Not replicated. Rendered as solid. |  |
-| `border-image` | Not detected. Use the gradient border API (`GradientConfig`) instead. | `border-image` syntax is too complex to reliably parse from `getComputedStyle`. |
+| `border-image` | Not extracted; the border is left in CSS. Use the gradient border API (`GradientConfig`) instead. | `border-image` syntax is too complex to reliably parse from `getComputedStyle`. |
 | `outline` | Not read or stripped. | `outline` does not follow `border-radius` consistently across browsers, so extraction would be unreliable. |
 | Gradient borders | Not auto-extracted from CSS. Use the `GradientConfig` API on `BorderConfig.color` instead. | CSS gradient borders are set via `border-image`, which cannot be reliably parsed (see above). |
 

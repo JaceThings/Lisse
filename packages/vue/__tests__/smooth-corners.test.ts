@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { createApp, h, ref } from "vue";
+import { createApp, h, nextTick, ref } from "vue";
 import { SmoothCorners } from "../src/smooth-corners.js";
 
 let container: HTMLDivElement;
@@ -45,6 +45,32 @@ describe("<SmoothCorners /> Vue - wrapper-skip", () => {
     const span = container.querySelector("span");
     expect(span?.parentElement?.tagName).toBe("DIV");
     expect(span?.parentElement?.parentElement).toBe(container);
+    unmount();
+  });
+
+  it("does not turn the element into its own wrapper", async () => {
+    const autoEffects = ref(false);
+    const unmount = mount(() =>
+      h(
+        SmoothCorners,
+        {
+          corners: { radius: 20 },
+          autoEffects: autoEffects.value,
+          style: { border: "2px solid rgb(255, 0, 0)", padding: "5px" },
+        },
+        () => "hi",
+      ),
+    );
+
+    autoEffects.value = true;
+    await nextTick();
+
+    const el = container.querySelector<HTMLElement>("[data-slot='smooth-corners']");
+    expect(el).not.toBeNull();
+    const wrapper = el!.parentElement;
+    expect(wrapper).not.toBeNull();
+    expect(wrapper!.style.border).toBe("");
+    expect(wrapper!.style.padding).toBe("");
     unmount();
   });
 });
@@ -125,6 +151,51 @@ describe("<SmoothCorners /> Vue - asChild", () => {
     const button = container.querySelector<HTMLButtonElement>("button");
     button!.click();
     expect(childClick).toHaveBeenCalledTimes(1);
+    expect(parentClick).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it("runs every child listener even after preventDefault when there is no parent listener", () => {
+    const prevent = vi.fn((e: Event) => {
+      e.preventDefault();
+    });
+    const second = vi.fn();
+    const unmount = mount(() =>
+      h(
+        SmoothCorners,
+        { asChild: true, autoEffects: false, corners: { radius: 8 } },
+        () => h("button", { onClick: [prevent, second], type: "button" }, "click"),
+      ),
+    );
+    const button = container.querySelector<HTMLButtonElement>("button");
+    button!.click();
+    expect(prevent).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("skips the parent when one of several child listeners prevents default", () => {
+    const parentClick = vi.fn();
+    const prevent = vi.fn((e: Event) => {
+      e.preventDefault();
+    });
+    const second = vi.fn();
+    const unmount = mount(() =>
+      h(
+        SmoothCorners,
+        {
+          asChild: true,
+          autoEffects: false,
+          corners: { radius: 8 },
+          onClick: parentClick,
+        },
+        () => h("button", { onClick: [prevent, second], type: "button" }, "click"),
+      ),
+    );
+    const button = container.querySelector<HTMLButtonElement>("button");
+    button!.click();
+    expect(prevent).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
     expect(parentClick).not.toHaveBeenCalled();
     unmount();
   });

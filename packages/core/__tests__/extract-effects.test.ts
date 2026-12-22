@@ -6,6 +6,7 @@ import {
   parseBoxShadow,
   extractAndStripEffects,
   restoreStyles,
+  mergeEffects,
 } from "../src/extract-effects.js";
 
 function freshDiv(): HTMLElement {
@@ -239,6 +240,23 @@ describe("parseBorder", () => {
     const result = parseBorder(el);
     expect(result).toBeDefined();
     expect(result!.style).toBeUndefined();
+  });
+
+  it("leaves a border with a border-image in CSS", () => {
+    const base = {
+      borderTopStyle: "solid", borderTopWidth: "4px", borderTopColor: "rgb(255, 0, 0)",
+      borderRightStyle: "solid", borderRightWidth: "4px", borderRightColor: "rgb(255, 0, 0)",
+      borderBottomStyle: "solid", borderBottomWidth: "4px", borderBottomColor: "rgb(255, 0, 0)",
+      borderLeftStyle: "solid", borderLeftWidth: "4px", borderLeftColor: "rgb(255, 0, 0)",
+    };
+    expect(
+      parseBorder(el, { ...base, borderImageSource: "linear-gradient(red, blue)" }),
+    ).toBeUndefined();
+    expect(parseBorder(el, { ...base, borderImageSource: "none" })).toEqual({
+      width: 4,
+      color: "#ff0000",
+      opacity: 1,
+    });
   });
 });
 
@@ -495,6 +513,24 @@ describe("extractAndStripEffects", () => {
     expect(el.style.paddingBottom).toBe("5px");
     expect(el.style.paddingLeft).toBe("5px");
   });
+
+  it("restores inline border longhands the shorthand cannot express", () => {
+    const style = document.createElement("style");
+    style.textContent = ".k { border: 3px solid red }";
+    document.head.appendChild(style);
+    const element = freshDiv();
+    element.className = "k";
+    element.style.borderColor = "rgb(0, 0, 255)";
+    const before = element.style.getPropertyValue("border-top-color");
+    expect(before).not.toBe("");
+
+    const result = extractAndStripEffects(element);
+    restoreStyles(element, result.savedStyles);
+
+    expect(element.style.getPropertyValue("border-top-color")).toBe(before);
+    expect(element.style.getPropertyValue("border-top-color")).not.toBe("");
+    style.remove();
+  });
 });
 
 describe("restoreStyles", () => {
@@ -543,6 +579,33 @@ describe("restoreStyles", () => {
     expect(el.style.boxShadow).toBe("");
     expect(el.style.paddingTop).toBe("");
     expect(el.style.paddingRight).toBe("");
+  });
+});
+
+describe("mergeEffects", () => {
+  it("mergeEffects keeps an extracted effect when the explicit key is undefined", () => {
+    const element = freshDiv();
+    element.style.border = "2px solid rgb(255, 0, 0)";
+    element.style.boxShadow = "rgb(0, 0, 0) 2px 4px 8px 0px";
+    const extracted = extractAndStripEffects(element);
+    const innerShadow = {
+      offsetX: 0,
+      offsetY: 0,
+      blur: 4,
+      spread: 0,
+      color: "#000000",
+      opacity: 1,
+    };
+
+    const merged = mergeEffects(extracted, {
+      innerBorder: undefined,
+      shadow: undefined,
+      innerShadow,
+    });
+
+    expect(merged.innerBorder).toEqual(extracted.effects.innerBorder);
+    expect(merged.shadow).toEqual(extracted.effects.shadow);
+    expect(merged.innerShadow).toEqual(innerShadow);
   });
 });
 

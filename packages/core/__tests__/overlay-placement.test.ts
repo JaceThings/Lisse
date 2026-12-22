@@ -5,10 +5,13 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createSvgEffects } from "../src/svg-effects.js";
 import { createDropShadow } from "../src/drop-shadow.js";
-import type { SmoothCornerOptions, EffectsConfig } from "../src/types.js";
+import { observeResize } from "../src/observe-resize.js";
+import { installHarness, uninstallHarness } from "./harness/runtime-harness.ts";
+import type { SmoothCornerOptions, EffectsConfig, ShadowConfig } from "../src/types.js";
 
 const opts: SmoothCornerOptions = { radius: 16 };
 const OUTER: EffectsConfig = { outerBorder: { width: 3, color: "#f00", opacity: 1 } };
+const SHADOW: ShadowConfig = { offsetX: 0, offsetY: 0, blur: 4, spread: 0, color: "#000", opacity: 1 };
 
 let anchor: HTMLElement;
 let target: HTMLElement;
@@ -144,5 +147,277 @@ describe("overlay placement", () => {
     const [svgA, svgB] = [...anchor.querySelectorAll("svg")];
     expect(svgA.style.left).toBe("0px");
     expect(svgB.style.left).toBe("98px");
+  });
+
+  it("takes the offset parent from the flush's read pass", () => {
+    const harness = installHarness();
+    const localAnchor = document.createElement("div");
+    const localTarget = document.createElement("button");
+    localAnchor.appendChild(localTarget);
+    document.body.appendChild(localAnchor);
+    let reads = 0;
+    Object.defineProperty(localTarget, "offsetParent", {
+      configurable: true,
+      get() {
+        reads++;
+        return localAnchor;
+      },
+    });
+
+    const unsub = observeResize(localTarget, () => {
+      createSvgEffects(localAnchor, localTarget).update(opts, {}, 72, 72);
+      createDropShadow(localAnchor, localTarget).update(
+        opts,
+        { offsetX: 0, offsetY: 0, blur: 4, spread: 0, color: "#000", opacity: 1 },
+        72,
+        72,
+      );
+    });
+
+    try {
+      harness.flushRaf();
+      expect(reads).toBe(1);
+    } finally {
+      unsub();
+      uninstallHarness();
+    }
+  });
+});
+
+/** Inline border-box size so getLayoutSize reads a real px box under happy-dom. */
+function sizeTarget(el: HTMLElement, width = 72, height = 72) {
+  el.style.boxSizing = "border-box";
+  el.style.width = `${width}px`;
+  el.style.height = `${height}px`;
+}
+
+describe("hidden overlays", () => {
+  it("hides the overlays while the target has no box", () => {
+    const harness = installHarness();
+    const localAnchor = document.createElement("div");
+    const localTarget = document.createElement("button");
+    localAnchor.appendChild(localTarget);
+    document.body.appendChild(localAnchor);
+    sizeAnchor(localAnchor, 400, 200);
+    sizeTarget(localTarget);
+
+    const effects = createSvgEffects(localAnchor, localTarget);
+    const shadow = createDropShadow(localAnchor, localTarget);
+    const [effectsSvg, shadowSvg] = [...localAnchor.querySelectorAll("svg")];
+    const unsub = observeResize(localTarget, (measured) => {
+      effects.update(opts, OUTER, measured!.width, measured!.height, {
+        x: measured!.offsetLeft,
+        y: measured!.offsetTop,
+      });
+      shadow.update(opts, SHADOW, measured!.width, measured!.height, {
+        x: measured!.offsetLeft,
+        y: measured!.offsetTop,
+      });
+    });
+
+    try {
+      harness.flushRaf();
+      expect(effectsSvg.style.display).toBe("");
+      expect(shadowSvg.style.display).toBe("");
+
+      localTarget.getClientRects = () => [] as unknown as DOMRectList;
+      harness.deliverResize(localTarget, 0, 0);
+      harness.flushRaf();
+      expect(effectsSvg.style.display).toBe("none");
+      expect(shadowSvg.style.display).toBe("none");
+
+      delete (localTarget as Partial<HTMLElement>).getClientRects;
+      harness.deliverResize(localTarget, 72, 72);
+      harness.flushRaf();
+      expect(effectsSvg.style.display).toBe("");
+      expect(shadowSvg.style.display).toBe("");
+    } finally {
+      unsub();
+      uninstallHarness();
+    }
+  });
+
+  it("keeps a hidden overlay hidden through an update", () => {
+    const harness = installHarness();
+    const localAnchor = document.createElement("div");
+    const localTarget = document.createElement("button");
+    localAnchor.appendChild(localTarget);
+    document.body.appendChild(localAnchor);
+    sizeAnchor(localAnchor, 400, 200);
+    sizeTarget(localTarget);
+
+    const effects = createSvgEffects(localAnchor, localTarget);
+    const shadow = createDropShadow(localAnchor, localTarget);
+    const [effectsSvg, shadowSvg] = [...localAnchor.querySelectorAll("svg")];
+    const unsub = observeResize(localTarget, (measured) => {
+      effects.update(opts, OUTER, measured!.width, measured!.height, {
+        x: measured!.offsetLeft,
+        y: measured!.offsetTop,
+      });
+      shadow.update(opts, SHADOW, measured!.width, measured!.height, {
+        x: measured!.offsetLeft,
+        y: measured!.offsetTop,
+      });
+    });
+
+    try {
+      localTarget.getClientRects = () => [] as unknown as DOMRectList;
+      harness.flushRaf();
+      expect(effectsSvg.style.display).toBe("none");
+      expect(shadowSvg.style.display).toBe("none");
+
+      effects.update(opts, OUTER, 72, 72);
+      shadow.update(opts, SHADOW, 72, 72);
+      expect(effectsSvg.style.display).toBe("none");
+      expect(shadowSvg.style.display).toBe("none");
+    } finally {
+      unsub();
+      uninstallHarness();
+    }
+  });
+
+  it("keeps an empty drop shadow hidden when the target is shown again", () => {
+    const harness = installHarness();
+    const localAnchor = document.createElement("div");
+    const localTarget = document.createElement("button");
+    localAnchor.appendChild(localTarget);
+    document.body.appendChild(localAnchor);
+    sizeAnchor(localAnchor, 400, 200);
+    sizeTarget(localTarget);
+
+    const shadow = createDropShadow(localAnchor, localTarget);
+    const shadowSvg = localAnchor.querySelector("svg")!;
+    const empty = { ...SHADOW, opacity: 0 };
+    const unsub = observeResize(localTarget, (measured) => {
+      shadow.update(opts, empty, measured!.width, measured!.height, {
+        x: measured!.offsetLeft,
+        y: measured!.offsetTop,
+      });
+    });
+
+    try {
+      localTarget.getClientRects = () => [] as unknown as DOMRectList;
+      harness.flushRaf();
+      expect(shadowSvg.style.display).toBe("none");
+
+      delete (localTarget as Partial<HTMLElement>).getClientRects;
+      harness.deliverResize(localTarget, 72, 72);
+      harness.flushRaf();
+      expect(shadowSvg.style.display).toBe("none");
+    } finally {
+      unsub();
+      uninstallHarness();
+    }
+  });
+
+  it("places the overlay when a target mounted hidden is shown", () => {
+    const harness = installHarness();
+    const localAnchor = document.createElement("div");
+    const localTarget = document.createElement("button");
+    localAnchor.appendChild(localTarget);
+    document.body.appendChild(localAnchor);
+    sizeAnchor(localAnchor, 400, 200);
+    sizeTarget(localTarget);
+    stubRect(localAnchor, { left: 20, top: 20, width: 400, height: 200 });
+    stubRect(localTarget, { left: 0, top: 0, width: 72, height: 72 });
+
+    let offsetParent: Element | null = null;
+    Object.defineProperty(localTarget, "offsetParent", {
+      configurable: true,
+      get: () => offsetParent,
+    });
+    Object.defineProperty(localTarget, "offsetLeft", { configurable: true, get: () => 0 });
+    Object.defineProperty(localTarget, "offsetTop", { configurable: true, get: () => 0 });
+
+    const effects = createSvgEffects(localAnchor, localTarget);
+    const shadow = createDropShadow(localAnchor, localTarget);
+    const [effectsSvg, shadowSvg] = [...localAnchor.querySelectorAll("svg")];
+    const unsub = observeResize(localTarget, (measured) => {
+      effects.update(opts, OUTER, measured!.width, measured!.height, {
+        x: measured!.offsetLeft,
+        y: measured!.offsetTop,
+      });
+      shadow.update(opts, SHADOW, measured!.width, measured!.height, {
+        x: measured!.offsetLeft,
+        y: measured!.offsetTop,
+      });
+    });
+
+    try {
+      localTarget.getClientRects = () => [] as unknown as DOMRectList;
+      harness.flushRaf();
+      expect(effectsSvg.style.left).toBe("0px");
+      expect(effectsSvg.style.top).toBe("0px");
+
+      offsetParent = localAnchor;
+      delete (localTarget as Partial<HTMLElement>).getClientRects;
+      harness.deliverResize(localTarget, 72, 72);
+      harness.flushRaf();
+      for (const svg of [effectsSvg, shadowSvg]) {
+        expect(svg.style.left).toBe("0px");
+        expect(svg.style.top).toBe("0px");
+      }
+    } finally {
+      unsub();
+      uninstallHarness();
+    }
+  });
+
+  it("treats the resize notification after a hide as news", () => {
+    const harness = installHarness();
+    const localAnchor = document.createElement("div");
+    const localTarget = document.createElement("button");
+    localAnchor.appendChild(localTarget);
+    document.body.appendChild(localAnchor);
+    sizeAnchor(localAnchor, 400, 200);
+    sizeTarget(localTarget);
+
+    const unsub = observeResize(localTarget, () => {});
+    try {
+      harness.flushRaf();
+      localTarget.getClientRects = () => [] as unknown as DOMRectList;
+      harness.deliverResize(localTarget, 0, 0);
+      expect(harness.pendingRafCount()).toBe(1);
+      harness.flushRaf();
+
+      delete (localTarget as Partial<HTMLElement>).getClientRects;
+      harness.deliverResize(localTarget, 72, 72);
+      expect(harness.pendingRafCount()).toBe(1);
+    } finally {
+      unsub();
+      uninstallHarness();
+    }
+  });
+
+  it("asks for client rects only on the first measurement of a visible element", () => {
+    const harness = installHarness();
+    const localAnchor = document.createElement("div");
+    const localTarget = document.createElement("button");
+    localAnchor.appendChild(localTarget);
+    document.body.appendChild(localAnchor);
+    sizeAnchor(localAnchor, 400, 200);
+    sizeTarget(localTarget);
+
+    const rects = localTarget.getClientRects.bind(localTarget);
+    let reads = 0;
+    localTarget.getClientRects = () => {
+      reads++;
+      return rects();
+    };
+
+    const unsub = observeResize(localTarget, () => {});
+    try {
+      harness.flushRaf();
+      expect(reads).toBe(1);
+
+      harness.deliverResize(localTarget, 100, 80);
+      harness.flushRaf();
+      harness.deliverResize(localTarget, 120, 90);
+      harness.flushRaf();
+      expect(reads).toBe(1);
+    } finally {
+      unsub();
+      uninstallHarness();
+    }
   });
 });

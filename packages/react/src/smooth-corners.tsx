@@ -22,6 +22,7 @@ import {
   releaseIsolation,
   hasEffects,
   cornerOptionsToBorderRadius,
+  buildBoxShadowChain,
 } from "@lisse/core";
 import type { SmoothCornerOptions, BorderConfig, ShadowConfig } from "@lisse/core";
 
@@ -76,45 +77,6 @@ export type SmoothCornersProps<E extends ElementType = "div"> = SmoothCornersOwn
   as?: E;
 } & Omit<ComponentPropsWithoutRef<E>, ReservedKeys>;
 
-/** CSS `box-shadow` chain; first entry renders topmost. Invisible entries are dropped. */
-function buildBoxShadowChain(shadows: ShadowConfig | ShadowConfig[]): string {
-  const arr = Array.isArray(shadows) ? shadows : [shadows];
-  const parts: string[] = [];
-  for (const s of arr) {
-    if (s.opacity <= 0) continue;
-    const { offsetX, offsetY, blur, spread, color, opacity } = s;
-    const geometry = `${offsetX}px ${offsetY}px ${blur}px ${spread}px`;
-    const rgb = hexToRgbChannels(color);
-    // Non-hex colors (oklch/lab/color()…) can't be split into channels —
-    // parseInt would yield `rgba(NaN,…)`, which CSS treats as invalid and
-    // drops the entire box-shadow declaration. Extraction embeds alpha in the
-    // string with opacity 1 (verbatim is exact); API-supplied opacity < 1 is
-    // applied via color-mix to match the SVG strategy's fill-opacity.
-    const paint = rgb
-      ? `rgba(${rgb.r},${rgb.g},${rgb.b},${opacity})`
-      : opacity < 1
-        ? `color-mix(in srgb, ${color} ${opacity * 100}%, transparent)`
-        : color;
-    parts.push(`${geometry} ${paint}`);
-  }
-  return parts.join(", ");
-}
-
-// Core's exported hexToRgb returns a formatted `rgb(...)` string; box-shadow
-// needs the raw channels to compose `rgba(r,g,b,opacity)`. Returns null for
-// anything that isn't a 3- or 6-digit hex, so the caller can fall back to the
-// original color string.
-function hexToRgbChannels(hex: string): { r: number; g: number; b: number } | null {
-  if (!/^#?[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(hex)) return null;
-  const h = hex.replace("#", "");
-  const expanded = h.length === 3 ? h[0] + h[0] + h[1] + h[1] + h[2] + h[2] : h;
-  return {
-    r: parseInt(expanded.substring(0, 2), 16),
-    g: parseInt(expanded.substring(2, 4), 16),
-    b: parseInt(expanded.substring(4, 6), 16),
-  };
-}
-
 /** The `style` of the single element `asChild` clones onto. */
 function childSuppliedStyle(children: ReactNode): CSSProperties | undefined {
   const child = Children.toArray(children)[0];
@@ -163,6 +125,7 @@ function SmoothCornersImpl<E extends ElementType = "div">(
 
   const internalRef = useRef<HTMLElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const boxShadowRef = useRef<HTMLDivElement>(null);
   const setInnerRef = useMemo(
     () => composeRefs<HTMLElement>(internalRef, externalRef as ForwardedRef<HTMLElement>),
     [externalRef],
@@ -233,6 +196,7 @@ function SmoothCornersImpl<E extends ElementType = "div">(
     wrapperRef: needsWrapper
       ? (wrapperRef as React.RefObject<HTMLElement | null>)
       : undefined,
+    boxShadowRef,
     effects: hasExplicit ? explicitEffects : undefined,
     autoEffects,
     skipShadowHandle: useBoxShadow,
@@ -278,13 +242,17 @@ function SmoothCornersImpl<E extends ElementType = "div">(
     shadowSibling = createElement("div", {
       "aria-hidden": true,
       "data-slot": "smooth-corners-box-shadow",
+      ref: boxShadowRef,
       style,
     });
   }
 
+  // Without a key the framework reuses the unwrapped element as the wrapper,
+  // along with the clip-path on it; children already remount here anyway.
   return createElement(
     "div",
     {
+      key: "lisse-wrapper",
       ref: wrapperRef,
       style: {
         position: "relative" as const,

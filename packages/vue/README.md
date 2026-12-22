@@ -446,7 +446,7 @@ When disabled, CSS borders and shadows are left untouched and no automatic extra
 | `dashed`, `dotted`, `double`, `groove`, `ridge` | Supported. Extracted from CSS and rendered as SVG equivalents. |
 | `inset`, `outset` border styles | Not replicated; rendered as solid. These styles rely on rectangular per-side shading that has no meaningful squircle equivalent. |
 | Multiple `box-shadow` layers | All shadow layers are extracted and rendered. Each outer shadow becomes a `shadow` entry and each inset shadow becomes an `innerShadow` entry. |
-| `border-image` | Not detected. `getComputedStyle` does not expose `border-image` in a way that can be reliably parsed, so it may be misread as a solid border and stripped incorrectly. |
+| `border-image` | Not extracted; the border is left in CSS. `getComputedStyle` does not expose `border-image` in a way that can be reliably parsed. |
 | Gradient borders (CSS) | CSS gradient borders (`border-image`) cannot be auto-extracted. Use the `innerBorder` or `outerBorder` prop with a `GradientConfig` color instead. |
 | `outline` | Not read or stripped. `outline` is not clipped by `clip-path`, so it continues to render as a rectangle around the squircle. |
 

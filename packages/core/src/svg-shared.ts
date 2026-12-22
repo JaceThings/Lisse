@@ -1,17 +1,88 @@
 import type { ShadowConfig, SmoothCornerOptions, CornerConfig, GradientConfig, GradientStop } from "./types.js";
 import { generatePath } from "./generate-path.js";
-import { getLayoutSize } from "./layout-size.js";
+import { getLayoutSize, flushOffsetParents } from "./layout-size.js";
 
 export const SVG_NS = "http://www.w3.org/2000/svg";
+
+/**
+ * A resize tick rewrites ~40 attributes per element and nearly all are
+ * unchanged; Chromium still pays for every write. Skip no-op writes.
+ */
+export function attr(el: Element, name: string, value?: string | number): void {
+  if (value === undefined) {
+    el.removeAttribute(name);
+    return;
+  }
+  const next = String(value);
+  if (el.getAttribute(name) !== next) el.setAttribute(name, next);
+}
+
+export function attrs(el: Element, record: Record<string, string | number>): void {
+  for (const name in record) attr(el, name, record[name]);
+}
+
+export function svgEl<K extends keyof SVGElementTagNameMap>(
+  parent: Element | undefined,
+  tag: K,
+  attributes: Record<string, string | number> = {},
+): SVGElementTagNameMap[K] {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const name in attributes) el.setAttribute(name, String(attributes[name]));
+  parent?.appendChild(el);
+  return el;
+}
+
+export function padBounds(el: Element, pad: number, w: number, h: number): void {
+  attrs(el, { x: -pad, y: -pad, width: w + pad * 2, height: h + pad * 2 });
+}
+
+/**
+ * Display switch for `el`, starting hidden. It remembers the state because a
+ * resize tick asks on every element, and touching `el.style` is the slow part.
+ */
+export function hideable(el: ElementCSSInlineStyle): (visible: boolean) => void {
+  let shown = false;
+  el.style.display = "none";
+  return (visible) => {
+    if (visible !== shown) el.style.display = (shown = visible) ? "" : "none";
+  };
+}
 
 /** Shared counter for unique SVG element IDs across svg-effects and drop-shadow. */
 let uid = 0;
 export function nextUid(): number { return ++uid; }
 
+let copyId: string | undefined;
+/**
+ * Id suffix unique across copies of this module: a page can load core twice,
+ * and `url(#id)` resolves to the first match in the document. The random part
+ * is drawn on first use because some server runtimes forbid it at import.
+ */
+export function uniqueId(): string {
+  copyId ??= Math.random().toString(36).slice(2, 8);
+  return `${copyId}-${nextUid()}`;
+}
+
 /** Target's border box relative to its anchor's padding box, in CSS px. */
 export interface OverlayOffset {
   x: number;
   y: number;
+}
+
+/** Targets the last resize flush found without a box; their overlays hide with them. */
+const hiddenTargets = new WeakSet<Element>();
+const overlaySyncs = new WeakMap<Element, Set<(offset: OverlayOffset) => void>>();
+
+export function isHidden(target: Element): boolean {
+  return hiddenTargets.has(target);
+}
+
+/** Record whether `target` has a box, and hide or re-place its overlays when that changed. */
+export function setHidden(target: Element, hidden: boolean, offset: OverlayOffset): void {
+  if (hidden === hiddenTargets.has(target)) return;
+  if (hidden) hiddenTargets.add(target);
+  else hiddenTargets.delete(target);
+  overlaySyncs.get(target)?.forEach((sync) => sync(offset));
 }
 
 /**
@@ -40,53 +111,129 @@ function measureByRects(anchor: HTMLElement, target: HTMLElement): OverlayOffset
  * which is anchor-relative only while the anchor is the target's `offsetParent`;
  * rects cover the anchor sitting higher, which needs a caller-supplied ref.
  *
- * That branch is decided once and cached: `offsetParent` is layout-dependent, and
- * re-reading it here costs 18,000 layouts against 119, since each call has just
- * dirtied layout by writing the previous overlay's position.
+ * That branch is decided once and cached. The flush reads `offsetParent` into
+ * `flushOffsetParents` while layout is clean in its read pass, so deciding
+ * here costs no forced layout; the live read stays as a fallback because a
+ * handle created mid-flush may have just positioned its anchor and missed
+ * that pass.
  *
  * ponytail: `offset*` is integer-rounded, so a fractional position can land up
  * to 1px out; exactness costs a forced layout per element per frame. The cached
  * branch likewise misses a positioned ancestor inserted between anchor and
  * target after mount — re-check in the flush's read pass, where layout is
  * already clean, if that ever comes up.
+ *
+ * While `target` has no box the overlay hides, and it is re-placed when the
+ * target gets a box again.
  */
-export function createOverlayPlacer(anchor: HTMLElement, target: HTMLElement) {
+export function createOverlay(anchor: HTMLElement, target: HTMLElement, zIndex: number) {
+  // Without these an SVG falls back to its 300×150 intrinsic size, overflowing
+  // the anchor until the first update() lands (forcing horizontal scroll on
+  // narrow anchors such as ~110px mobile toggle pills).
+  const svg = svgEl(undefined, "svg", { "aria-hidden": "true", width: 0, height: 0 });
+  svg.style.cssText = `position:absolute;left:0px;top:0px;overflow:visible;pointer-events:none;z-index:${zIndex}`;
+  const defs = svgEl(svg, "defs");
+
   let offsetParentIsAnchor: boolean | undefined;
+  let visible = true;
+  let left = 0;
+  let top = 0;
+  const showSvg = hideable(svg);
 
-  return function place(svg: SVGElement, width: number, height: number, offset?: OverlayOffset): void {
-    svg.setAttribute("width", String(width));
-    svg.setAttribute("height", String(height));
+  function position(offset?: OverlayOffset): void {
+    if (target === anchor || hiddenTargets.has(target)) return;
 
-    if (target === anchor) {
-      svg.style.left = svg.style.top = "0px";
-      return;
+    let isAnchor = offsetParentIsAnchor;
+    if (isAnchor === undefined) {
+      isAnchor = flushOffsetParents.get(target) === anchor || target.offsetParent === anchor;
+      // No offset parent can mean "not laid out yet", so only a real one settles it.
+      if (isAnchor || target.offsetParent) offsetParentIsAnchor = isAnchor;
     }
-
-    offsetParentIsAnchor ??= target.offsetParent === anchor;
-    const { x, y } = offsetParentIsAnchor
+    const { x, y } = isAnchor
       ? offset ?? { x: target.offsetLeft, y: target.offsetTop }
       : measureByRects(anchor, target);
 
-    svg.style.left = `${x}px`;
-    svg.style.top = `${y}px`;
-  };
-}
+    if (x !== left) svg.style.left = `${left = x}px`;
+    if (y !== top) svg.style.top = `${top = y}px`;
+  }
 
-/** Expand 3-char hex (`"#f00"` → `"#ff0000"`); 6-char passes through. */
-function expandHex(hex: string): string {
-  const h = hex.replace("#", "");
-  if (h.length === 3) return "#" + h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
-  return "#" + h;
+  function syncDisplay(): void {
+    showSvg(visible && !hiddenTargets.has(target));
+  }
+
+  const sync = (offset: OverlayOffset) => {
+    position(offset);
+    syncDisplay();
+  };
+  let syncs = overlaySyncs.get(target);
+  if (!syncs) {
+    syncs = new Set();
+    overlaySyncs.set(target, syncs);
+  }
+  syncs.add(sync);
+  syncDisplay();
+
+  return {
+    svg,
+    defs,
+    place(width: number, height: number, offset?: OverlayOffset): void {
+      attr(svg, "width", width);
+      attr(svg, "height", height);
+      position(offset);
+    },
+    show(next: boolean): void {
+      visible = next;
+      syncDisplay();
+    },
+    destroy(): void {
+      syncs.delete(sync);
+      svg.remove();
+    },
+  };
 }
 
 /** Non-hex colors (oklch, lab, color()…) are already valid CSS and pass through. */
 const HEX = /^#?[0-9a-f]{3}(?:[0-9a-f]{3})?$/i;
 
+function channels(hex: string): number[] | undefined {
+  if (!HEX.test(hex)) return undefined;
+  const h = hex.replace("#", "");
+  const s = h.length === 3 ? h[0] + h[0] + h[1] + h[1] + h[2] + h[2] : h;
+  return [
+    parseInt(s.substring(0, 2), 16),
+    parseInt(s.substring(2, 4), 16),
+    parseInt(s.substring(4, 6), 16),
+  ];
+}
+
 /** Convert a hex color (3 or 6 digit) to an `rgb(...)` CSS string. */
 export function hexToRgb(hex: string): string {
-  if (!HEX.test(hex)) return hex;
-  const h = expandHex(hex).replace("#", "");
-  return `rgb(${parseInt(h.substring(0, 2), 16)},${parseInt(h.substring(2, 4), 16)},${parseInt(h.substring(4, 6), 16)})`;
+  const c = channels(hex);
+  return c ? `rgb(${c})` : hex;
+}
+
+/** CSS `box-shadow` chain; first entry renders topmost. Invisible entries are dropped. */
+export function buildBoxShadowChain(shadows: ShadowConfig | ShadowConfig[]): string {
+  const arr = Array.isArray(shadows) ? shadows : [shadows];
+  const parts: string[] = [];
+  for (const s of arr) {
+    if (s.opacity <= 0) continue;
+    const { offsetX, offsetY, blur, spread, color, opacity } = s;
+    const geometry = `${offsetX}px ${offsetY}px ${blur}px ${spread}px`;
+    const rgb = channels(color);
+    // Non-hex colors (oklch/lab/color()…) can't be split into channels —
+    // parseInt would yield `rgba(NaN,…)`, which CSS treats as invalid and
+    // drops the entire box-shadow declaration. Extraction embeds alpha in the
+    // string with opacity 1 (verbatim is exact); API-supplied opacity < 1 is
+    // applied via color-mix to match the SVG strategy's fill-opacity.
+    const paint = rgb
+      ? `rgba(${rgb},${opacity})`
+      : opacity < 1
+        ? `color-mix(in srgb, ${color} ${opacity * 100}%, transparent)`
+        : color;
+    parts.push(`${geometry} ${paint}`);
+  }
+  return parts.join(", ");
 }
 
 /** A ShadowConfig with all values zeroed — no visible shadow. */
@@ -159,13 +306,15 @@ export function createPathCache(options?: SmoothCornerOptions): PathCache {
 /** Adjust corner radii by a spread offset (clamped to zero). */
 export function adjustOptions(options: SmoothCornerOptions, spread: number): SmoothCornerOptions {
   if (spread === 0) return options;
+  // CSS keeps a zero-radius corner sharp under spread; only rounded corners grow.
+  const grow = (radius: number) => (radius > 0 ? Math.max(0, radius + spread) : 0);
   if ("radius" in options) {
-    return { ...options, radius: Math.max(0, options.radius + spread) };
+    return { ...options, radius: grow(options.radius) };
   }
   const adjust = (v: CornerConfig | number | undefined): CornerConfig | number | undefined => {
     if (v === undefined) return undefined;
-    if (typeof v === "number") return Math.max(0, v + spread);
-    return { ...v, radius: Math.max(0, v.radius + spread) };
+    if (typeof v === "number") return grow(v);
+    return { ...v, radius: grow(v.radius) };
   };
   return {
     topLeft: adjust(options.topLeft),
@@ -181,11 +330,8 @@ export function adjustOptions(options: SmoothCornerOptions, spread: number): Smo
  */
 export function cornerOptionsToBorderRadius(options: SmoothCornerOptions): string {
   if ("radius" in options) return `${options.radius}px`;
-  const radiusOf = (v: CornerConfig | number | undefined): number => {
-    if (v === undefined) return 0;
-    if (typeof v === "number") return v;
-    return v.radius;
-  };
+  const radiusOf = (v: CornerConfig | number | undefined): number =>
+    typeof v === "object" ? v.radius : v ?? 0;
   const tl = radiusOf(options.topLeft);
   const tr = radiusOf(options.topRight);
   const br = radiusOf(options.bottomRight);
@@ -198,16 +344,10 @@ export function cornerOptionsToBorderRadius(options: SmoothCornerOptions): strin
  * Pure black maps to #4c4c4c so the darkened edge stays visible.
  */
 export function darkenHex(hex: string): string {
-  if (!HEX.test(hex)) return `color-mix(in oklab, ${hex}, black 33%)`;
-  const h = expandHex(hex).replace("#", "");
-  const r = parseInt(h.substring(0, 2), 16);
-  const g = parseInt(h.substring(2, 4), 16);
-  const b = parseInt(h.substring(4, 6), 16);
-  if (r === 0 && g === 0 && b === 0) return "#4c4c4c";
-  const dr = Math.round(r * 2 / 3);
-  const dg = Math.round(g * 2 / 3);
-  const db = Math.round(b * 2 / 3);
-  return "#" + ((1 << 24) | (dr << 16) | (dg << 8) | db).toString(16).slice(1);
+  const c = channels(hex);
+  if (!c) return `color-mix(in oklab, ${hex}, black 33%)`;
+  if (!c.some(Boolean)) return "#4c4c4c";
+  return "#" + c.map((v) => Math.round(v * 2 / 3).toString(16).padStart(2, "0")).join("");
 }
 
 /** True when the border color is a GradientConfig object, not a hex string. */
@@ -230,26 +370,23 @@ export function angleToCoords(angleDeg: number): { x1: number; y1: number; x2: n
 }
 
 function applyStops(gradientEl: Element, stops: GradientStop[]): void {
-  while (gradientEl.lastChild) gradientEl.removeChild(gradientEl.lastChild);
-  for (const s of stops) {
-    const stop = document.createElementNS(SVG_NS, "stop");
-    stop.setAttribute("offset", String(s.offset));
-    stop.setAttribute("stop-color", s.color);
-    if (s.opacity !== undefined && s.opacity !== 1) {
-      stop.setAttribute("stop-opacity", String(s.opacity));
-    }
-    gradientEl.appendChild(stop);
+  while (gradientEl.children.length > stops.length) {
+    gradientEl.removeChild(gradientEl.lastChild!);
+  }
+  for (let i = 0; i < stops.length; i++) {
+    const s = stops[i];
+    const stop = gradientEl.children[i] ?? svgEl(gradientEl, "stop");
+    attr(stop, "offset", s.offset);
+    attr(stop, "stop-color", s.color);
+    attr(stop, "stop-opacity", s.opacity !== undefined && s.opacity !== 1 ? s.opacity : undefined);
   }
 }
 
 /** Create a `<linearGradient>` / `<radialGradient>` def appended to `<defs>`. */
 export function createGradientDef(defs: Element, config: GradientConfig, id: string): Element {
   const tag = config.type === "linear" ? "linearGradient" : "radialGradient";
-  const el = document.createElementNS(SVG_NS, tag);
-  el.setAttribute("id", id);
-  setGradientAttrs(el, config);
-  applyStops(el, config.stops);
-  defs.appendChild(el);
+  const el = svgEl(defs, tag, { id });
+  updateGradientDef(el, config);
   return el;
 }
 
@@ -260,17 +397,9 @@ export function updateGradientDef(gradientEl: Element, config: GradientConfig): 
 }
 
 function setGradientAttrs(el: Element, config: GradientConfig): void {
-  if (config.type === "linear") {
-    const coords = angleToCoords(config.angle ?? 0);
-    el.setAttribute("x1", String(coords.x1));
-    el.setAttribute("y1", String(coords.y1));
-    el.setAttribute("x2", String(coords.x2));
-    el.setAttribute("y2", String(coords.y2));
-  } else {
-    el.setAttribute("cx", String(config.cx ?? 0.5));
-    el.setAttribute("cy", String(config.cy ?? 0.5));
-    el.setAttribute("r", String(config.r ?? 0.5));
-  }
+  attrs(el, config.type === "linear"
+    ? angleToCoords(config.angle ?? 0)
+    : { cx: config.cx ?? 0.5, cy: config.cy ?? 0.5, r: config.r ?? 0.5 });
 }
 
 /** Return a copy of `config` with each stop's color run through `darkenHex`. */
