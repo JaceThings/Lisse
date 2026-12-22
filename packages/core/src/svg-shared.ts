@@ -159,13 +159,15 @@ export function createPathCache(options?: SmoothCornerOptions): PathCache {
 /** Adjust corner radii by a spread offset (clamped to zero). */
 export function adjustOptions(options: SmoothCornerOptions, spread: number): SmoothCornerOptions {
   if (spread === 0) return options;
+  // CSS keeps a zero-radius corner sharp under spread; only rounded corners grow.
+  const grow = (radius: number) => (radius > 0 ? Math.max(0, radius + spread) : 0);
   if ("radius" in options) {
-    return { ...options, radius: Math.max(0, options.radius + spread) };
+    return { ...options, radius: grow(options.radius) };
   }
   const adjust = (v: CornerConfig | number | undefined): CornerConfig | number | undefined => {
     if (v === undefined) return undefined;
-    if (typeof v === "number") return Math.max(0, v + spread);
-    return { ...v, radius: Math.max(0, v.radius + spread) };
+    if (typeof v === "number") return grow(v);
+    return { ...v, radius: grow(v.radius) };
   };
   return {
     topLeft: adjust(options.topLeft),

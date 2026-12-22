@@ -202,6 +202,27 @@ describe("adjustOptions — curve-type preservation", () => {
       topLeft: { radius: 0, curve: "clothoid" },
     });
   });
+
+  it("keeps a zero radius square under spread", () => {
+    expect(adjustOptions({ radius: 0 }, 10)).toMatchObject({ radius: 0 });
+    expect(adjustOptions({ radius: 20 }, 10)).toMatchObject({ radius: 30 });
+
+    const perCorner = adjustOptions(
+      {
+        topLeft: 0,
+        topRight: { radius: 0, curve: "arc" },
+        bottomRight: 20,
+        bottomLeft: { radius: 20, curve: "arc" },
+      },
+      10,
+    );
+    expect(perCorner).toMatchObject({
+      topLeft: 0,
+      topRight: { radius: 0, curve: "arc" },
+      bottomRight: 30,
+      bottomLeft: { radius: 30, curve: "arc" },
+    });
+  });
 });
 
 // Risk #4: the path cache keys on `JSON.stringify(options)`. `curve`
