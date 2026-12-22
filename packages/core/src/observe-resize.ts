@@ -1,4 +1,4 @@
-import { getLayoutSize, type MeasuredSize } from "./layout-size.js";
+import { getLayoutSize, flushOffsetParents, type MeasuredSize } from "./layout-size.js";
 
 /**
  * Border-box size per `getLayoutSize`, plus the element's offset within its
@@ -61,6 +61,9 @@ function flush() {
     const node = el as HTMLElement;
     const cs = window.getComputedStyle(node);
     const size = getLayoutSize(node, cs);
+    // First measurement only: the write pass needs the offset parent, and
+    // later resize ticks can reuse the handle's cached decision for free.
+    if (!lastMeasured.has(el)) flushOffsetParents.set(el, node.offsetParent);
     // An element that specifies no writing mode of its own resolves to "" under
     // happy-dom, and so does a detached element in Chrome; the CSS initial value
     // is horizontal-tb, so "" is horizontal.
@@ -73,15 +76,19 @@ function flush() {
   }
 
   // WRITE PASS: invoke callbacks with the pre-read size.
-  for (const el of elements) {
-    const cbs = callbackMap.get(el);
-    // Snapshot: a callback may sync-unsubscribe a sibling (e.g. an unmount
-    // triggered by the first sync's layout) and could otherwise disconnect
-    // the shared observer mid-flush.
-    if (cbs) {
-      const size = sizes.get(el);
-      for (const cb of [...cbs]) cb(size);
+  try {
+    for (const el of elements) {
+      const cbs = callbackMap.get(el);
+      // Snapshot: a callback may sync-unsubscribe a sibling (e.g. an unmount
+      // triggered by the first sync's layout) and could otherwise disconnect
+      // the shared observer mid-flush.
+      if (cbs) {
+        const size = sizes.get(el);
+        for (const cb of [...cbs]) cb(size);
+      }
     }
+  } finally {
+    flushOffsetParents.clear();
   }
 }
 

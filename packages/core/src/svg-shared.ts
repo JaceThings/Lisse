@@ -1,6 +1,6 @@
 import type { ShadowConfig, SmoothCornerOptions, CornerConfig, GradientConfig, GradientStop } from "./types.js";
 import { generatePath } from "./generate-path.js";
-import { getLayoutSize } from "./layout-size.js";
+import { getLayoutSize, flushOffsetParents } from "./layout-size.js";
 
 export const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -40,9 +40,11 @@ function measureByRects(anchor: HTMLElement, target: HTMLElement): OverlayOffset
  * which is anchor-relative only while the anchor is the target's `offsetParent`;
  * rects cover the anchor sitting higher, which needs a caller-supplied ref.
  *
- * That branch is decided once and cached: `offsetParent` is layout-dependent, and
- * re-reading it here costs 18,000 layouts against 119, since each call has just
- * dirtied layout by writing the previous overlay's position.
+ * That branch is decided once and cached. The flush reads `offsetParent` into
+ * `flushOffsetParents` while layout is clean in its read pass, so deciding
+ * here costs no forced layout; the live read stays as a fallback because a
+ * handle created mid-flush may have just positioned its anchor and missed
+ * that pass.
  *
  * ponytail: `offset*` is integer-rounded, so a fractional position can land up
  * to 1px out; exactness costs a forced layout per element per frame. The cached
@@ -62,7 +64,7 @@ export function createOverlayPlacer(anchor: HTMLElement, target: HTMLElement) {
       return;
     }
 
-    offsetParentIsAnchor ??= target.offsetParent === anchor;
+    offsetParentIsAnchor ??= flushOffsetParents.get(target) === anchor || target.offsetParent === anchor;
     const { x, y } = offsetParentIsAnchor
       ? offset ?? { x: target.offsetLeft, y: target.offsetTop }
       : measureByRects(anchor, target);

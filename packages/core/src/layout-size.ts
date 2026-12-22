@@ -21,6 +21,12 @@ export type LayoutStyleSource = Pick<
 > & Partial<Pick<CSSStyleDeclaration, "overflowY">>;
 
 /**
+ * Offset parents read by the running resize flush while layout is clean;
+ * empty outside a flush.
+ */
+export const flushOffsetParents = new Map<Element, Element | null>();
+
+/**
  * Read an element's border-box in CSS pixels with float precision,
  * ignoring transforms on the element or any ancestor.
  *

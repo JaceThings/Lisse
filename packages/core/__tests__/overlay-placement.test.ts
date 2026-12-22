@@ -5,6 +5,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createSvgEffects } from "../src/svg-effects.js";
 import { createDropShadow } from "../src/drop-shadow.js";
+import { observeResize } from "../src/observe-resize.js";
+import { installHarness, uninstallHarness } from "./harness/runtime-harness.ts";
 import type { SmoothCornerOptions, EffectsConfig } from "../src/types.js";
 
 const opts: SmoothCornerOptions = { radius: 16 };
@@ -144,5 +146,39 @@ describe("overlay placement", () => {
     const [svgA, svgB] = [...anchor.querySelectorAll("svg")];
     expect(svgA.style.left).toBe("0px");
     expect(svgB.style.left).toBe("98px");
+  });
+
+  it("takes the offset parent from the flush's read pass", () => {
+    const harness = installHarness();
+    const localAnchor = document.createElement("div");
+    const localTarget = document.createElement("button");
+    localAnchor.appendChild(localTarget);
+    document.body.appendChild(localAnchor);
+    let reads = 0;
+    Object.defineProperty(localTarget, "offsetParent", {
+      configurable: true,
+      get() {
+        reads++;
+        return localAnchor;
+      },
+    });
+
+    const unsub = observeResize(localTarget, () => {
+      createSvgEffects(localAnchor, localTarget).update(opts, {}, 72, 72);
+      createDropShadow(localAnchor, localTarget).update(
+        opts,
+        { offsetX: 0, offsetY: 0, blur: 4, spread: 0, color: "#000", opacity: 1 },
+        72,
+        72,
+      );
+    });
+
+    try {
+      harness.flushRaf();
+      expect(reads).toBe(1);
+    } finally {
+      unsub();
+      uninstallHarness();
+    }
   });
 });
