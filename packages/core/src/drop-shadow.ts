@@ -1,6 +1,6 @@
 import type { SmoothCornerOptions, ShadowConfig } from "./types.js";
 import type { OverlayOffset, PathCache } from "./svg-shared.js";
-import { attr, uniqueId, hexToRgb, adjustOptions, createPathCache, createOverlay, padBounds, show, svgEl, DEFAULT_SHADOW } from "./svg-shared.js";
+import { attr, uniqueId, hexToRgb, adjustOptions, createPathCache, createOverlay, padBounds, hideable, svgEl, DEFAULT_SHADOW } from "./svg-shared.js";
 import { acquireIsolation, releaseIsolation } from "./position-ref-count.js";
 
 export interface DropShadowHandle {
@@ -28,11 +28,12 @@ function createShadowEntry(defs: Element, svg: Element) {
   });
   const feBlur = svgEl(filterEl, "feGaussianBlur", { stdDeviation: 0 });
   const pathEl = svgEl(svg, "path");
+  const showPath = hideable(pathEl);
 
   return {
     update(s: ShadowConfig, options: SmoothCornerOptions, width: number, height: number, getPath: PathCache): boolean {
       if (s.opacity <= 0) {
-        show(pathEl, false);
+        showPath(false);
         return false;
       }
 
@@ -41,11 +42,11 @@ function createShadowEntry(defs: Element, svg: Element) {
       const shadowHeight = height + spread * 2;
 
       if (shadowWidth <= 0 || shadowHeight <= 0) {
-        show(pathEl, false);
+        showPath(false);
         return false;
       }
 
-      show(pathEl, true);
+      showPath(true);
 
       const colour = hexToRgb(s.color);
 

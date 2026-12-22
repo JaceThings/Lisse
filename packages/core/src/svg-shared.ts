@@ -36,8 +36,16 @@ export function padBounds(el: Element, pad: number, w: number, h: number): void 
   attrs(el, { x: -pad, y: -pad, width: w + pad * 2, height: h + pad * 2 });
 }
 
-export function show(el: ElementCSSInlineStyle, visible: boolean): void {
-  el.style.display = visible ? "" : "none";
+/**
+ * Display switch for `el`, starting hidden. It remembers the state because a
+ * resize tick asks on every element, and touching `el.style` is the slow part.
+ */
+export function hideable(el: ElementCSSInlineStyle): (visible: boolean) => void {
+  let shown = false;
+  el.style.display = "none";
+  return (visible) => {
+    if (visible !== shown) el.style.display = (shown = visible) ? "" : "none";
+  };
 }
 
 /** Shared counter for unique SVG element IDs across svg-effects and drop-shadow. */
@@ -123,19 +131,17 @@ export function createOverlay(anchor: HTMLElement, target: HTMLElement, zIndex: 
   // the anchor until the first update() lands (forcing horizontal scroll on
   // narrow anchors such as ~110px mobile toggle pills).
   const svg = svgEl(undefined, "svg", { "aria-hidden": "true", width: 0, height: 0 });
-  svg.style.cssText = `position:absolute;left:0;top:0;overflow:visible;pointer-events:none;z-index:${zIndex}`;
+  svg.style.cssText = `position:absolute;left:0px;top:0px;overflow:visible;pointer-events:none;z-index:${zIndex}`;
   const defs = svgEl(svg, "defs");
 
   let offsetParentIsAnchor: boolean | undefined;
   let visible = true;
+  let left = 0;
+  let top = 0;
+  const showSvg = hideable(svg);
 
   function position(offset?: OverlayOffset): void {
-    if (target === anchor) {
-      svg.style.left = "0px";
-      svg.style.top = "0px";
-      return;
-    }
-    if (hiddenTargets.has(target)) return;
+    if (target === anchor || hiddenTargets.has(target)) return;
 
     let isAnchor = offsetParentIsAnchor;
     if (isAnchor === undefined) {
@@ -147,12 +153,12 @@ export function createOverlay(anchor: HTMLElement, target: HTMLElement, zIndex: 
       ? offset ?? { x: target.offsetLeft, y: target.offsetTop }
       : measureByRects(anchor, target);
 
-    svg.style.left = `${x}px`;
-    svg.style.top = `${y}px`;
+    if (x !== left) svg.style.left = `${left = x}px`;
+    if (y !== top) svg.style.top = `${top = y}px`;
   }
 
   function syncDisplay(): void {
-    show(svg, visible && !hiddenTargets.has(target));
+    showSvg(visible && !hiddenTargets.has(target));
   }
 
   const sync = (offset: OverlayOffset) => {

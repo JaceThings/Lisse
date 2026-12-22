@@ -1,7 +1,7 @@
 import type { SmoothCornerOptions, EffectsConfig, BorderConfig, ShadowConfig, GradientConfig } from "./types.js";
 import type { OverlayOffset, PathCache } from "./svg-shared.js";
 import { buildPath } from "./generate-path.js";
-import { attr, svgEl, uniqueId, hexToRgb, darkenHex, adjustOptions, isGradient, createGradientDef, updateGradientDef, darkenGradient, createPathCache, createOverlay, padBounds, show } from "./svg-shared.js";
+import { attr, svgEl, uniqueId, hexToRgb, darkenHex, adjustOptions, isGradient, createGradientDef, updateGradientDef, darkenGradient, createPathCache, createOverlay, padBounds, hideable } from "./svg-shared.js";
 
 export interface SvgEffectsHandle {
   update(options: SmoothCornerOptions, effects: EffectsConfig, width: number, height: number, offset?: OverlayOffset): void;
@@ -30,9 +30,10 @@ function createBorder(
 
   const group = svgEl(svg, "g");
   const strokePath = svgEl(group, "path", { fill: "none", ...clip });
-  show(strokePath, false);
+  const showStroke = hideable(strokePath);
   const grooveOverlay = svgEl(group, "path", { fill: "none", ...clip });
-  show(grooveOverlay, false);
+  const showGroove = hideable(grooveOverlay);
+  let active = false;
 
   const m = kind === "middle" ? 1 : 2;
   const gradientIds = [`sc-grad-${kind}-${id}`, `sc-grad-${kind}-ov-${id}`];
@@ -56,13 +57,16 @@ function createBorder(
 
   return (config, d, width, height) => {
     if (!config || config.width <= 0 || config.opacity <= 0) {
-      show(strokePath, false);
+      if (!active) return;
+      active = false;
+      showStroke(false);
       group.removeAttribute("mask");
-      show(grooveOverlay, false);
+      showGroove(false);
       clear(0);
       clear(1);
       return;
     }
+    active = true;
 
     const style = config.style ?? "solid";
     const twoTone = style === "groove" || style === "ridge";
@@ -89,7 +93,7 @@ function createBorder(
       lineCap = config.lineCap ?? "round";
     }
 
-    show(strokePath, true);
+    showStroke(true);
     attr(strokePath, "d", d);
     attr(strokePath, "stroke", mainStroke);
     attr(strokePath, "stroke-width", config.width * m);
@@ -122,13 +126,13 @@ function createBorder(
 
     if (twoTone) {
       const overlayStroke = paint(style === "groove" ? config.color : dark, 1);
-      show(grooveOverlay, true);
+      showGroove(true);
       attr(grooveOverlay, "d", d);
       attr(grooveOverlay, "stroke", overlayStroke);
       attr(grooveOverlay, "stroke-width", config.width * m / 2);
       attr(grooveOverlay, "stroke-opacity", config.opacity);
     } else {
-      show(grooveOverlay, false);
+      showGroove(false);
       clear(1);
     }
   };
@@ -154,16 +158,16 @@ function createInnerShadow(defs: Element, clipGroup: Element) {
 
   const blurGroup = svgEl(clipGroup, "g");
   const rect = svgEl(blurGroup, "rect", { mask: `url(#${maskId})` });
-  show(rect, false);
+  const showRect = hideable(rect);
 
   return {
     update(is: ShadowConfig, options: SmoothCornerOptions, width: number, height: number, getPath: PathCache): void {
       if (is.opacity <= 0) {
-        show(rect, false);
+        showRect(false);
         return;
       }
 
-      show(rect, true);
+      showRect(true);
 
       const spread = is.spread;
       const pad = Math.max(is.blur * 3, 20) + Math.max(Math.abs(is.offsetX), Math.abs(is.offsetY)) + Math.abs(spread);
