@@ -112,10 +112,8 @@ export function parseBorder(
 
   // "solid" is the default and stays implicit; only non-solid supported
   // styles are carried through. Anything else (inset/outset/…) is dropped.
-  const nonSolid: Record<string, BorderStyle> = {
-    dashed: "dashed", dotted: "dotted", double: "double", groove: "groove", ridge: "ridge",
-  };
-  const borderStyle = nonSolid[style];
+  const nonSolid = ["dashed", "dotted", "double", "groove", "ridge"];
+  const borderStyle = nonSolid.includes(style) ? style as BorderStyle : undefined;
 
   return {
     width,
@@ -185,7 +183,9 @@ const BOX_SHORTHANDS = [
   "border", "border-image", "border-width", "border-style", "border-color",
   "border-top", "border-right", "border-bottom", "border-left", "padding",
 ];
-const BOX_LONGHAND = /^(?:border-(?:top|right|bottom|left)-(?:width|style|color)|border-image-\w+|padding-(?:top|right|bottom|left))$/;
+const BOX_LONGHAND = /^(?:border-(?:\w+-(?:width|style|color)|image-\w+)|padding-\w+)$/;
+const SAVED_STYLE_KEYS = ["border", "boxShadow", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const;
+const PADDING_KEYS = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const;
 
 function readInlineBox(style: CSSStyleDeclaration): Array<[string, string, string]> {
   const names = [...BOX_SHORTHANDS, ...Array.from(style).filter((name) => BOX_LONGHAND.test(name))];
@@ -200,44 +200,18 @@ function readInlineBox(style: CSSStyleDeclaration): Array<[string, string, strin
  * restore the original inline state.
  */
 export function extractAndStripEffects(el: HTMLElement): ExtractedEffects {
-  const savedStyles: ExtractedEffects["savedStyles"] = {
-    border: el.style.border,
-    boxShadow: el.style.boxShadow,
-    paddingTop: el.style.paddingTop,
-    paddingRight: el.style.paddingRight,
-    paddingBottom: el.style.paddingBottom,
-    paddingLeft: el.style.paddingLeft,
-  };
+  const savedStyles = {} as ExtractedEffects["savedStyles"];
+  for (const key of SAVED_STYLE_KEYS) savedStyles[key] = el.style[key];
   // Inline longhands (`border-color` over a stylesheet border, `padding:
   // var(--p)`) don't surface through the shorthand reads above and would be
   // erased by the restore, so keep the raw inline declarations too.
   if (el.style.length > 0) savedStyles.inline = readInlineBox(el.style);
 
   // ONE getComputedStyle for the whole element. Computed style is live, so
-  // every value we need is snapshotted into plain strings/numbers here,
-  // BEFORE the first layout-dirtying write below — including the fields
-  // parseBorder needs, which are handed to it rather than re-read.
+  // parseBorder and parseBoxShadow run here, and the paddings are read, all
+  // BEFORE the first layout-dirtying write below.
   const cs = getComputedStyle(el);
-  const borderStyleSource: BorderStyleSource = {
-    borderTopStyle: cs.borderTopStyle,
-    borderTopWidth: cs.borderTopWidth,
-    borderTopColor: cs.borderTopColor,
-    borderRightStyle: cs.borderRightStyle,
-    borderRightWidth: cs.borderRightWidth,
-    borderRightColor: cs.borderRightColor,
-    borderBottomStyle: cs.borderBottomStyle,
-    borderBottomWidth: cs.borderBottomWidth,
-    borderBottomColor: cs.borderBottomColor,
-    borderLeftStyle: cs.borderLeftStyle,
-    borderLeftWidth: cs.borderLeftWidth,
-    borderLeftColor: cs.borderLeftColor,
-    borderImageSource: cs.borderImageSource,
-  };
-  const boxShadow = cs.boxShadow;
-  const paddingTop = parseFloat(cs.paddingTop) || 0;
-  const paddingRight = parseFloat(cs.paddingRight) || 0;
-  const paddingBottom = parseFloat(cs.paddingBottom) || 0;
-  const paddingLeft = parseFloat(cs.paddingLeft) || 0;
+  const paddings = PADDING_KEYS.map((p) => parseFloat(cs[p]) || 0);
 
   // The border box, derived from that same declaration so it costs no extra
   // read, letting the caller's first sync render without measuring. It survives
@@ -245,8 +219,8 @@ export function extractAndStripEffects(el: HTMLElement): ExtractedEffects {
   // border width it removes, under either box-sizing.
   const size = getLayoutSize(el, cs);
 
-  const innerBorder = parseBorder(el, borderStyleSource);
-  const { shadow, innerShadow } = parseBoxShadow(boxShadow);
+  const innerBorder = parseBorder(el, cs);
+  const { shadow, innerShadow } = parseBoxShadow(cs.boxShadow);
 
   // Only strip what we successfully parsed. Wiping unparseable values
   // (currentcolor, oklch(), border-image, ...) without an SVG replacement
@@ -260,10 +234,9 @@ export function extractAndStripEffects(el: HTMLElement): ExtractedEffects {
   // when the border was actually parsed and stripped — which also means all
   // four sides share its width.
   if (innerBorder) {
-    el.style.paddingTop = (paddingTop + innerBorder.width) + "px";
-    el.style.paddingRight = (paddingRight + innerBorder.width) + "px";
-    el.style.paddingBottom = (paddingBottom + innerBorder.width) + "px";
-    el.style.paddingLeft = (paddingLeft + innerBorder.width) + "px";
+    PADDING_KEYS.forEach((p, i) => {
+      el.style[p] = (paddings[i] + innerBorder.width) + "px";
+    });
   }
 
   const effects: EffectsConfig = {};
@@ -311,12 +284,7 @@ export function restoreStyles(
   el: HTMLElement,
   saved: ExtractedEffects["savedStyles"],
 ): void {
-  el.style.border = saved.border;
-  el.style.boxShadow = saved.boxShadow;
-  el.style.paddingTop = saved.paddingTop;
-  el.style.paddingRight = saved.paddingRight;
-  el.style.paddingBottom = saved.paddingBottom;
-  el.style.paddingLeft = saved.paddingLeft;
+  for (const key of SAVED_STYLE_KEYS) el.style[key] = saved[key];
   for (const [name, value, priority] of saved.inline ?? []) {
     el.style.setProperty(name, value, priority);
   }
