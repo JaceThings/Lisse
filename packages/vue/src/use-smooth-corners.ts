@@ -3,7 +3,8 @@ import {
   computed,
   onMounted,
   onUpdated,
-  onBeforeUnmount,
+  onUnmounted,
+  getCurrentInstance,
   unref,
   type Ref,
   type MaybeRef,
@@ -157,7 +158,7 @@ export function useSmoothCorners(
   }
 
   function syncAll(measured?: Measured | MeasuredSize) {
-    const el = unref(target);
+    const el = attachedEl;
     if (!el) return;
     const size = measured ?? pendingSize ?? getLayoutSize(el);
     pendingSize = undefined;
@@ -349,5 +350,18 @@ export function useSmoothCorners(
 
   onMounted(() => setup());
   onUpdated(reclaimStyles);
-  onBeforeUnmount(cleanup);
+  // A leave transition keeps the element on screen after its component is gone,
+  // so the clip and overlay stay until it leaves the document. An element from
+  // outside the component isn't leaving and is released right away.
+  const instance = getCurrentInstance();
+  onUnmounted(() => {
+    const el = attachedEl;
+    if (!el?.isConnected || !(instance?.vnode.el as Node | null)?.contains(el)) return cleanup();
+    const observer = new MutationObserver(() => {
+      if (el.isConnected) return;
+      observer.disconnect();
+      cleanup();
+    });
+    observer.observe(el.getRootNode(), { childList: true, subtree: true });
+  });
 }

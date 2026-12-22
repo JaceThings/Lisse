@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { createApp, defineComponent, h, ref, nextTick, type App } from "vue";
+import { createApp, defineComponent, h, ref, nextTick, Transition, type App } from "vue";
 import {
   installHarness,
   uninstallHarness,
@@ -164,6 +164,66 @@ describe("Vue adapter — runtime harness", () => {
     expect(el.style.clipPath).toBe(clipped);
     expect(el.getAttribute("data-state")).toBe("ready");
     expect(h_.isObserved(el)).toBe(true);
+  });
+});
+
+describe("Vue adapter — leave transition teardown", () => {
+  it("keeps the clip until a leave transition ends", async () => {
+    const show = ref(true);
+    let finish: (() => void) | undefined;
+    mount(() =>
+      h(
+        Transition,
+        { css: false, onLeave: (_el, done) => { finish = done; } },
+        () =>
+          show.value
+            ? h(SmoothCorners, {
+                as: "div",
+                autoEffects: false,
+                corners: { radius: 16 },
+                outerBorder: { width: 3, color: "rgb(255, 0, 0)", opacity: 1 },
+              })
+            : null,
+      ),
+    );
+    const el = getInner();
+    stubLayout(el, 200, 100);
+    h_.deliverResize(el, 200, 100);
+    h_.flushRaf();
+    expect(el.style.clipPath).not.toBe("");
+
+    show.value = false;
+    await nextTick();
+    expect(el.isConnected).toBe(true);
+    expect(el.style.clipPath).not.toBe("");
+    expect(container.querySelector("svg")).not.toBeNull();
+
+    finish?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(el.isConnected).toBe(false);
+  });
+
+  it("releases an outside element as soon as the component unmounts", () => {
+    const outside = document.createElement("div");
+    document.body.appendChild(outside);
+    stubLayout(outside, 200, 100);
+    const Outside = defineComponent({
+      setup() {
+        const el = ref<HTMLElement | null>(null);
+        el.value = outside;
+        useSmoothCorners(el, { radius: 16 }, { autoEffects: false });
+        return () => null;
+      },
+    });
+    const app = createApp({ render: () => h(Outside) });
+    app.mount(container);
+    h_.deliverResize(outside, 200, 100);
+    h_.flushRaf();
+    expect(outside.style.clipPath).not.toBe("");
+
+    app.unmount();
+    expect(outside.style.clipPath).toBe("");
+    outside.remove();
   });
 });
 
