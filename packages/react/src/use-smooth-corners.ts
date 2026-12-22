@@ -25,22 +25,8 @@ import type {
  */
 export const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
-function syncEffects(
-  options: SmoothCornerOptions,
-  merged: EffectsConfig,
-  effectsHandle: ReturnType<typeof createSvgEffects>,
-  shadowHandle: ReturnType<typeof createDropShadow> | undefined,
-  width: number, height: number,
-  offset: OverlayOffset,
-): void {
-  effectsHandle.update(options, merged, width, height, offset);
-  // shadowHandle is lazy — border-only consumers never mount the drop-shadow SVG.
-  shadowHandle?.update(options, merged.shadow ?? DEFAULT_SHADOW, width, height, offset);
-}
-
 interface State {
   el: HTMLElement;
-  savedClipPath: string;
   extracted: ReturnType<typeof extractAndStripEffects> | undefined;
   effectsHandle: ReturnType<typeof createSvgEffects> | undefined;
   shadowHandle: ReturnType<typeof createDropShadow> | undefined;
@@ -71,16 +57,15 @@ interface State {
   clearedFallbackRadius: boolean;
 }
 
-interface SyncRefs {
-  optionsRef: React.MutableRefObject<SmoothCornerOptions>;
-  effectsPropRef: React.MutableRefObject<EffectsConfig | undefined>;
-  wrapperRefRef: React.MutableRefObject<React.RefObject<HTMLElement | null> | undefined>;
-  skipShadowHandleRef: React.MutableRefObject<boolean>;
-  onExtractedShadowRef: React.MutableRefObject<
-    ((shadow: ShadowConfig | ShadowConfig[] | undefined) => void) | undefined
-  >;
-  syncKeyRef: React.MutableRefObject<string>;
-  fallbackBorderRadiusRef: React.MutableRefObject<string | undefined>;
+interface Latest {
+  options: SmoothCornerOptions;
+  effects: EffectsConfig | undefined;
+  wrapperRef: React.RefObject<HTMLElement | null> | undefined;
+  skipShadow: boolean;
+  onExtractedShadow: UseEffectsOptions["onExtractedShadow"];
+  fallbackBorderRadius: string | undefined;
+  /** Serialized options, effects and shadow opt-out. */
+  key: string;
 }
 
 /**
@@ -88,10 +73,10 @@ interface SyncRefs {
  * handles are created on first sight of effects, reused thereafter, and a
  * zero-size element bails out (the next resize tick picks it up).
  */
-function runSync(s: State, refs: SyncRefs, measured?: Measured | MeasuredSize): void {
-  const merged = mergeEffects(s.extracted, refs.effectsPropRef.current);
+function runSync(s: State, latest: Latest, measured?: Measured | MeasuredSize): void {
+  const merged = mergeEffects(s.extracted, latest.effects);
   if (hasEffects(merged))
-    ensureHandles(s, merged, refs.wrapperRefRef.current, refs.skipShadowHandleRef.current);
+    ensureHandles(s, merged, latest);
 
   // Resize ticks thread the size the observer measured for this flush, and a
   // just-finished extraction threads the size it already read (see
@@ -113,7 +98,7 @@ function runSync(s: State, refs: SyncRefs, measured?: Measured | MeasuredSize): 
   const offsetX = anchored ? (placed?.offsetLeft ?? s.el.offsetLeft) : 0;
   const offsetY = anchored ? (placed?.offsetTop ?? s.el.offsetTop) : 0;
 
-  const key = refs.syncKeyRef.current;
+  const key = latest.key;
   if (
     width === s.lastWidth && height === s.lastHeight && key === s.lastSyncKey &&
     offsetX === s.lastOffsetX && offsetY === s.lastOffsetY
@@ -124,7 +109,7 @@ function runSync(s: State, refs: SyncRefs, measured?: Measured | MeasuredSize): 
   s.lastOffsetX = offsetX;
   s.lastOffsetY = offsetY;
 
-  s.el.style.clipPath = generateClipPath(width, height, refs.optionsRef.current);
+  s.el.style.clipPath = generateClipPath(width, height, latest.options);
   s.el.setAttribute("data-state", "ready");
 
   // The clip-path is now the silhouette; drop the SSR border-radius fallback so
@@ -136,7 +121,10 @@ function runSync(s: State, refs: SyncRefs, measured?: Measured | MeasuredSize): 
   }
 
   if (s.effectsHandle) {
-    syncEffects(refs.optionsRef.current, merged, s.effectsHandle, s.shadowHandle, width, height, { x: offsetX, y: offsetY });
+    const offset: OverlayOffset = { x: offsetX, y: offsetY };
+    s.effectsHandle.update(latest.options, merged, width, height, offset);
+    // shadowHandle is lazy — border-only consumers never mount the drop-shadow SVG.
+    s.shadowHandle?.update(latest.options, merged.shadow ?? DEFAULT_SHADOW, width, height, offset);
   }
 }
 
@@ -146,16 +134,11 @@ function runSync(s: State, refs: SyncRefs, measured?: Measured | MeasuredSize): 
  * position; drop-shadow setup (and its `isolation:isolate` anchor mutation)
  * is skipped for border-only configs. Idempotent, so no path double-acquires.
  */
-function ensureHandles(
-  s: State,
-  merged: EffectsConfig,
-  wrapperRef: React.RefObject<HTMLElement | null> | undefined,
-  skipShadowHandle: boolean,
-): void {
+function ensureHandles(s: State, merged: EffectsConfig, latest: Latest): void {
   if (!s.anchor) {
     // A ref aimed at the element itself is ignored: `clip-path` clips its own
     // subtree, so an overlay nested there could never paint an outer border.
-    const supplied = wrapperRef?.current;
+    const supplied = latest.wrapperRef?.current;
     const wrapper = supplied && supplied !== s.el ? supplied : null;
     const anchor = wrapper ?? s.el.parentElement;
     if (!anchor) return;
@@ -172,7 +155,7 @@ function ensureHandles(
   if (!s.effectsHandle) {
     s.effectsHandle = createSvgEffects(s.anchor, s.el);
   }
-  if (!s.shadowHandle && merged.shadow && !skipShadowHandle) {
+  if (!s.shadowHandle && merged.shadow && !latest.skipShadow) {
     s.shadowHandle = createDropShadow(s.anchor, s.el);
   }
 }
@@ -241,25 +224,6 @@ export function useSmoothCorners(
   const { wrapperRef, effects, autoEffects, skipShadowHandle, onExtractedShadow, fallbackBorderRadius } =
     effectsOptions ?? {};
 
-  const optionsRef = useRef(options);
-  optionsRef.current = options;
-
-  const effectsPropRef = useRef(effects);
-  effectsPropRef.current = effects;
-
-  const wrapperRefRef = useRef(wrapperRef);
-  wrapperRefRef.current = wrapperRef;
-
-  // Read via ref so the resize callback sees current value without re-subscribing.
-  const skipShadowHandleRef = useRef(skipShadowHandle ?? false);
-  skipShadowHandleRef.current = skipShadowHandle ?? false;
-
-  const onExtractedShadowRef = useRef(onExtractedShadow);
-  onExtractedShadowRef.current = onExtractedShadow;
-
-  const fallbackBorderRadiusRef = useRef(fallbackBorderRadius);
-  fallbackBorderRadiusRef.current = fallbackBorderRadius;
-
   // Stable signatures for the effect deps. JSON.stringify is safe on these
   // bounded objects; useMemo would never hit since callers pass fresh literals.
   const optionsKey = JSON.stringify(options);
@@ -270,14 +234,18 @@ export function useSmoothCorners(
   // `skipShadowHandleKey` is part of the sync key: toggling the SVG drop-shadow
   // on/off changes the rendered overlay, so a commit that flips only that flag
   // (options/effects unchanged) must still get past runSync's unchanged-key
-  // guard and re-run ensureHandles/syncEffects.
-  const syncKeyRef = useRef("");
-  syncKeyRef.current = `${optionsKey}|${effectsKey}|${skipShadowHandleKey ? 1 : 0}`;
-
-  const refsRef = useRef<SyncRefs>({
-    optionsRef, effectsPropRef, wrapperRefRef, skipShadowHandleRef, onExtractedShadowRef, syncKeyRef,
-    fallbackBorderRadiusRef,
-  });
+  // guard and re-run ensureHandles and update the handles.
+  // Read via ref so the resize callback sees current value without re-subscribing.
+  const latestRef = useRef<Latest>(null!);
+  latestRef.current = {
+    options,
+    effects,
+    wrapperRef,
+    skipShadow: skipShadowHandleKey,
+    onExtractedShadow,
+    fallbackBorderRadius,
+    key: `${optionsKey}|${effectsKey}|${skipShadowHandleKey ? 1 : 0}`,
+  };
 
   // Per-mount state. SVG handles are created lazily on first sync that
   // sees effects and destroyed only on unmount — toggling props on/off
@@ -307,7 +275,6 @@ export function useSmoothCorners(
 
     const s: State = {
       el,
-      savedClipPath,
       extracted: initialExtracted,
       effectsHandle: undefined,
       shadowHandle: undefined,
@@ -320,20 +287,20 @@ export function useSmoothCorners(
       lastSyncKey: null,
       lastOffsetX: 0,
       lastOffsetY: 0,
-      fallbackBorderRadius: fallbackBorderRadiusRef.current,
+      fallbackBorderRadius: latestRef.current.fallbackBorderRadius,
       clearedFallbackRadius: false,
     };
     stateRef.current = s;
 
     // Eager handle creation so the overlay exists before the first resize
     // callback fires, avoiding a frame where it's missing.
-    const initialMerged = mergeEffects(s.extracted, effectsPropRef.current);
+    const initialMerged = mergeEffects(s.extracted, latestRef.current.effects);
     if (hasEffects(initialMerged))
-      ensureHandles(s, initialMerged, wrapperRefRef.current, skipShadowHandleRef.current);
+      ensureHandles(s, initialMerged, latestRef.current);
 
-    onExtractedShadowRef.current?.(s.extracted?.effects.shadow);
+    latestRef.current.onExtractedShadow?.(s.extracted?.effects.shadow);
 
-    const unobserve = observeResize(el, (size) => runSync(s, refsRef.current, size));
+    const unobserve = observeResize(el, (size) => runSync(s, latestRef.current, size));
 
     detachRef.current = (restore: boolean) => {
       detachRef.current = undefined;
@@ -342,7 +309,7 @@ export function useSmoothCorners(
       s.effectsHandle?.destroy();
       s.shadowHandle?.destroy();
       if (restore && s.extracted) restoreStyles(el, s.extracted.savedStyles);
-      onExtractedShadowRef.current?.(undefined);
+      latestRef.current.onExtractedShadow?.(undefined);
       if (s.didAcquire && s.anchor) releasePosition(s.anchor);
       stateRef.current = null;
 
@@ -369,12 +336,13 @@ export function useSmoothCorners(
   useIsoLayoutEffect(() => {
     const s = stateRef.current;
     if (!s) return;
-    runSync(s, refsRef.current);
+    runSync(s, latestRef.current);
   });
 
   // Tear down the SVG drop-shadow handle when the consumer opts out at
-  // runtime (e.g. shadowStrategy "svg" → "box-shadow"). Re-creation in the
-  // other direction is handled by `ensureHandles` on the next sync.
+  // runtime (e.g. shadowStrategy "svg" → "box-shadow"); re-enabling it is
+  // handled by `ensureHandles` on the next sync. Either direction invalidates
+  // the sync key — effects state changed outside the render keys.
   useIsoLayoutEffect(() => {
     const s = stateRef.current;
     if (!s) return;
@@ -382,12 +350,8 @@ export function useSmoothCorners(
       if (!s.shadowHandle) return;
       s.shadowHandle.destroy();
       s.shadowHandle = undefined;
-      s.lastSyncKey = null; // effects state changed outside the render keys
-    } else {
-      // Re-enabling the SVG drop-shadow: invalidate so the next sync re-runs
-      // ensureHandles (which re-creates the handle) and renders the shadow.
-      s.lastSyncKey = null;
     }
+    s.lastSyncKey = null;
   }, [skipShadowHandleKey]);
 
   useIsoLayoutEffect(() => {
@@ -403,8 +367,8 @@ export function useSmoothCorners(
     } else {
       return;
     }
-    onExtractedShadowRef.current?.(s.extracted?.effects.shadow);
+    latestRef.current.onExtractedShadow?.(s.extracted?.effects.shadow);
     s.lastSyncKey = null; // extraction changed the merged effects
-    runSync(s, refsRef.current);
+    runSync(s, latestRef.current);
   }, [autoEffectsKey]);
 }
