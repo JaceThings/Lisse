@@ -237,7 +237,8 @@ The overlay follows the element whenever the element or the anchor resizes. In
 React and Octane it additionally re-checks on every commit, so a state change
 that only realigns the container is caught too; the Vue composable and the
 Svelte action re-check on a config change, not on an unrelated parent
-re-render.
+re-render. It hides while the element has no box (`display: none` or a zero
+size) and comes back in place when the element does.
 
 A move driven by none of those — pure CSS realignment with no size change and no
 update, e.g. a `:hover` rule flipping the container's `justify-content` — has
@@ -249,16 +250,16 @@ nothing to observe and stays put until the next resize or update.
 |---|---|
 | Per-side borders | Only extracted when all four sides match. A non-uniform border is left as CSS. |
 | `inset`, `outset` border styles | Rendered as solid. |
-| `border-image` | Not detected. Use gradient borders via the API instead. |
+| `border-image` | Not extracted. The border stays in CSS, where the squircle clip cuts it. Use gradient borders via the API instead. |
 | `outline` | Not read or stripped. |
 
 - **`groove` / `ridge` shading**: the dark shade is computed as `RGB * 2/3`, matching Firefox's algorithm.
-- **Gradient border auto-extraction**: gradient borders are API-only. CSS `border-image` is not detected or extracted.
+- **Gradient border auto-extraction**: gradient borders are API-only. CSS `border-image` is not extracted.
 - **`double` border minimum width**: requires `border-width >= 3px` because the double style needs space for two lines and a gap. Below 3px, the border falls back to solid.
 - **`outline`**: not extracted because CSS outlines don't follow `border-radius` in all browsers, and the squircle shape would make standard outlines look incorrect.
 - **CSS transitions**: stripped properties (`border`, `box-shadow`) will not animate because they are removed from the element and replaced with SVG. Use `autoEffects: false` and drive explicit effect props instead.
 - **Wrapper div (React/Vue)**: the `<SmoothCorners>` component injects a wrapper `<div>` with `position: relative` for SVG overlay positioning. Use the hook/composable/action approach for full layout control — it adds no wrapper, and outer effects work there too (see below).
-- **`border-image`**: not detected because CSS `border-image` syntax is complex (angle units, colour spaces, slice semantics). Use gradient borders via the explicit `BorderConfig.color` API instead.
+- **`border-image`**: not extracted, and left in CSS, because CSS `border-image` syntax is complex (angle units, colour spaces, slice semantics). Use gradient borders via the explicit `BorderConfig.color` API instead.
 - **`!important` rules**: cannot be overridden because the library strips effects via inline styles, and `!important` stylesheet rules take precedence over inline styles. Move the rule to a non-`!important` selector, or use `autoEffects: false`.
 - **Per-side borders**: auto-extraction only takes a border whose four sides share the same style, width, and color, because the SVG overlay renders a single uniform border around the entire squircle. A one-sided or otherwise non-uniform border is left as CSS, where the squircle clip cuts it. If you need a squircle-following border, use explicit effect props.
 - **One-time extraction (mount-time snapshot)**: CSS effects are read once on mount because continuously polling `getComputedStyle` would hurt performance, and a `MutationObserver` on the host element can't see ancestor class changes or CSS variable updates that affect computed style. **Re-mount the element to re-extract** after a theme switch or token change. An imperative `refresh()` API for in-place re-extraction is planned for v0.4. Until then, use explicit effect props for dynamic values.
