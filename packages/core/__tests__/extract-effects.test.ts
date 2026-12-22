@@ -496,6 +496,24 @@ describe("extractAndStripEffects", () => {
     expect(el.style.paddingBottom).toBe("5px");
     expect(el.style.paddingLeft).toBe("5px");
   });
+
+  it("restores inline border longhands the shorthand cannot express", () => {
+    const style = document.createElement("style");
+    style.textContent = ".k { border: 3px solid red }";
+    document.head.appendChild(style);
+    const element = freshDiv();
+    element.className = "k";
+    element.style.borderColor = "rgb(0, 0, 255)";
+    const before = element.style.getPropertyValue("border-top-color");
+    expect(before).not.toBe("");
+
+    const result = extractAndStripEffects(element);
+    restoreStyles(element, result.savedStyles);
+
+    expect(element.style.getPropertyValue("border-top-color")).toBe(before);
+    expect(element.style.getPropertyValue("border-top-color")).not.toBe("");
+    style.remove();
+  });
 });
 
 describe("restoreStyles", () => {

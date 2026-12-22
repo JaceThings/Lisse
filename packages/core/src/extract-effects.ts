@@ -16,6 +16,8 @@ export interface ExtractedEffects {
     paddingRight: string;
     paddingBottom: string;
     paddingLeft: string;
+    /** Inline declarations the shorthands above cannot express. */
+    inline?: Array<[name: string, value: string, priority: string]>;
   };
 }
 
@@ -171,13 +173,26 @@ export function parseBoxShadow(raw: string): {
   };
 }
 
+const BOX_SHORTHANDS = [
+  "border", "border-image", "border-width", "border-style", "border-color",
+  "border-top", "border-right", "border-bottom", "border-left", "padding",
+];
+const BOX_LONGHAND = /^(?:border-(?:top|right|bottom|left)-(?:width|style|color)|border-image-\w+|padding-(?:top|right|bottom|left))$/;
+
+function readInlineBox(style: CSSStyleDeclaration): Array<[string, string, string]> {
+  const names = [...BOX_SHORTHANDS, ...Array.from(style).filter((name) => BOX_LONGHAND.test(name))];
+  return names
+    .map((name): [string, string, string] => [name, style.getPropertyValue(name), style.getPropertyPriority(name)])
+    .filter(([, value]) => value !== "");
+}
+
 /**
  * Extract CSS border and box-shadow from an element, strip them inline, and
  * return equivalent EffectsConfig values plus the saved styles needed to
  * restore the original inline state.
  */
 export function extractAndStripEffects(el: HTMLElement): ExtractedEffects {
-  const savedStyles = {
+  const savedStyles: ExtractedEffects["savedStyles"] = {
     border: el.style.border,
     boxShadow: el.style.boxShadow,
     paddingTop: el.style.paddingTop,
@@ -185,6 +200,10 @@ export function extractAndStripEffects(el: HTMLElement): ExtractedEffects {
     paddingBottom: el.style.paddingBottom,
     paddingLeft: el.style.paddingLeft,
   };
+  // Inline longhands (`border-color` over a stylesheet border, `padding:
+  // var(--p)`) don't surface through the shorthand reads above and would be
+  // erased by the restore, so keep the raw inline declarations too.
+  if (el.style.length > 0) savedStyles.inline = readInlineBox(el.style);
 
   // ONE getComputedStyle for the whole element. Computed style is live, so
   // every value we need is snapshotted into plain strings/numbers here,
@@ -289,4 +308,7 @@ export function restoreStyles(
   el.style.paddingRight = saved.paddingRight;
   el.style.paddingBottom = saved.paddingBottom;
   el.style.paddingLeft = saved.paddingLeft;
+  for (const [name, value, priority] of saved.inline ?? []) {
+    el.style.setProperty(name, value, priority);
+  }
 }
