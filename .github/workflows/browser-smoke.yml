@@ -11,7 +11,8 @@ on:
 # catch >95% of the regression class.
 jobs:
   browser-smoke:
-    runs-on: ubuntu-latest
+    # Playwright 1.60 has no browsers for the 26.04 that `ubuntu-latest` now is.
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       issues: write
