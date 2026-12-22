@@ -63,4 +63,13 @@ describe("acquirePosition", () => {
     releasePosition(anchor);
     expect(anchor.style.position).toBe("fixed");
   });
+
+  it("restores an inline position: static", () => {
+    anchor.style.position = "static";
+    expect(acquirePosition(anchor)).toBe(true);
+    expect(anchor.style.position).toBe("relative");
+
+    releasePosition(anchor);
+    expect(anchor.style.position).toBe("static");
+  });
 });
