@@ -350,6 +350,7 @@ export function useSmoothCorners(
       if (!s.shadowHandle) return;
       s.shadowHandle.destroy();
       s.shadowHandle = undefined;
+      latestRef.current.onExtractedShadow?.(s.extracted?.effects.shadow);
     }
     s.lastSyncKey = null;
   }, [skipShadowHandleKey]);

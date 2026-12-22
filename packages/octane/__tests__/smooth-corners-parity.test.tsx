@@ -836,6 +836,27 @@ describe("<SmoothCorners /> - shadowStrategy='box-shadow'", () => {
     expect(sibling!.style.boxShadow).toBe("0px 4px 8px 0px rgba(0,0,0,1)");
   });
 
+  it("keeps an extracted CSS shadow when shadowStrategy flips to box-shadow", () => {
+    function Tester(props: { strategy: "svg" | "box-shadow" }): unknown {
+      return (
+        <SmoothCorners
+          corners={{ radius: 12 }}
+          shadowStrategy={props.strategy}
+          style={{ boxShadow: "0 4px 8px rgba(0,0,0,0.5)" }}
+        >
+          x
+        </SmoothCorners>
+      );
+    }
+
+    act(() => root.render(<Tester strategy="svg" />));
+    act(() => root.render(<Tester strategy="box-shadow" />));
+
+    const sibling = container.querySelector<HTMLElement>("[data-slot='smooth-corners-box-shadow']");
+    expect(sibling).not.toBeNull();
+    expect(sibling!.style.boxShadow).not.toBe("");
+  });
+
   it("explicit shadow prop wins over auto-extracted CSS box-shadow", () => {
     act(() => {
       root.render(
