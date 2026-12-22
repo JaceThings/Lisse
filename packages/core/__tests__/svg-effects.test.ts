@@ -511,6 +511,27 @@ describe("border styles", () => {
     expect(outerStroke).not.toBeUndefined();
     expect(outerStroke!.getAttribute("stroke-dasharray")).toBe("9 6");
   });
+
+  it("strokes a mixed-radius border without the spur", () => {
+    const mixed: SmoothCornerOptions = {
+      topLeft: 30,
+      topRight: 30,
+      bottomRight: 0,
+      bottomLeft: 0,
+    };
+    const handle = createSvgEffects(anchor);
+    handle.update(mixed, {
+      outerBorder: { width: 3, color: "#ff0000", opacity: 1 },
+    }, 200, 100);
+
+    const svg = anchor.querySelector("svg")!;
+    const outerStroke = visibleOuterStroke(svg)!;
+    expect(outerStroke.getAttribute("d")).not.toContain("L 200.0000 0.0000");
+    const clipShapePath = svg.querySelector("clipPath path")!;
+    expect(clipShapePath.getAttribute("d")).toBe(
+      generatePathModule.generatePath(200, 100, mixed),
+    );
+  });
 });
 
 describe("gradient borders", () => {

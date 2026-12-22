@@ -151,6 +151,19 @@ export function generatePath(
   height: number,
   options: SmoothCornerOptions
 ): string {
+  return buildPath(width, height, options, false);
+}
+
+/**
+ * Shared path builder. `forStroke` drops the redundant edge lead-ins: harmless
+ * for a fill, a stroke paints them as spikes past mixed-radius corners.
+ */
+export function buildPath(
+  width: number,
+  height: number,
+  options: SmoothCornerOptions,
+  forStroke: boolean
+): string {
   if (width <= 0 || height <= 0) {
     return "M 0 0 H 0 V 0 H 0 Z";
   }
@@ -236,7 +249,7 @@ export function generatePath(
         d += " " + drawRightCap(cR);
       } else {
         d += seg(oTR!.pathSegment("TR"));
-        d += " L " + r(width) + " " + r(oBR!.p);
+        if (!forStroke) d += " L " + r(width) + " " + r(oBR!.p);
         d += " L " + r(width) + " " + r(height - oBR!.p);
         d += seg(oBR!.pathSegment("BR"));
       }
@@ -244,10 +257,10 @@ export function generatePath(
         d += " L " + r(cL.p) + " " + r(height);
         d += " " + drawLeftCap(cL);
       } else {
-        d += " L " + r(width - oBL!.p) + " " + r(height);
+        if (!forStroke) d += " L " + r(width - oBL!.p) + " " + r(height);
         d += " L " + r(oBL!.p) + " " + r(height);
         d += seg(oBL!.pathSegment("BL"));
-        d += " L 0 " + r(height - oTL!.p);
+        if (!forStroke) d += " L 0 " + r(height - oTL!.p);
         d += " L 0 " + r(oTL!.p);
         d += seg(oTL!.pathSegment("TL"));
       }
@@ -295,7 +308,7 @@ export function generatePath(
       if (cT) {
         d += " L 0 " + r(cT.p);
       } else {
-        d += " L 0 " + r(height - oTL!.p);
+        if (!forStroke) d += " L 0 " + r(height - oTL!.p);
         d += " L 0 " + r(oTL!.p);
         d += seg(oTL!.pathSegment("TL"));
       }
@@ -319,7 +332,9 @@ export function generatePath(
   const oBL = uniform ? oTL : cornerOutput(corners.bottomLeft, normalized.bottomLeft);
 
   // Each side ends with a paired L to the next corner's `p` — geometrically
-  // a no-op when adjacent radii match, harmless otherwise. Direct concat
+  // a no-op when adjacent radii match, but otherwise a lead-in along the same
+  // edge: harmless for a fill, a stroke paints it as a spike past a
+  // mixed-radius corner, so `forStroke` drops it. Direct concat
   // avoids a per-call template + whitespace regex pass; `r()` rounds each
   // coordinate to 4 decimals so output is bit-stable across Node / browser
   // engines (Math.sin/cos vary by 1 ULP between V8 builds, and the inner
@@ -330,13 +345,13 @@ export function generatePath(
     "M " + r(oTL.p) + " 0" +
     " L " + r(width - oTR.p) + " 0" +
     seg(oTR.pathSegment("TR")) +
-    " L " + r(width) + " " + r(oBR.p) +
+    (forStroke ? "" : " L " + r(width) + " " + r(oBR.p)) +
     " L " + r(width) + " " + r(height - oBR.p) +
     seg(oBR.pathSegment("BR")) +
-    " L " + r(width - oBL.p) + " " + r(height) +
+    (forStroke ? "" : " L " + r(width - oBL.p) + " " + r(height)) +
     " L " + r(oBL.p) + " " + r(height) +
     seg(oBL.pathSegment("BL")) +
-    " L 0 " + r(height - oTL.p) +
+    (forStroke ? "" : " L 0 " + r(height - oTL.p)) +
     " L 0 " + r(oTL.p) +
     seg(oTL.pathSegment("TL")) +
     " Z"

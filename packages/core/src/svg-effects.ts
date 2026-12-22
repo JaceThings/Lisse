@@ -1,5 +1,6 @@
 import type { SmoothCornerOptions, EffectsConfig, BorderConfig, ShadowConfig, GradientConfig } from "./types.js";
 import type { OverlayOffset } from "./svg-shared.js";
+import { buildPath } from "./generate-path.js";
 import { SVG_NS, nextUid, hexToRgb, darkenHex, adjustOptions, isGradient, createGradientDef, updateGradientDef, darkenGradient, createPathCache, createOverlayPlacer } from "./svg-shared.js";
 
 export interface SvgEffectsHandle {
@@ -371,22 +372,25 @@ export function createSvgEffects(anchor: HTMLElement, target: HTMLElement = anch
 
       getPath.setOptions(options);
       const d = getPath(width, height, options, 0);
+      // A stroke paints the fill template's edge lead-ins as spikes past
+      // mixed-radius corners; uniform radii have none, so reuse d there.
+      const strokeD = "radius" in options ? d : buildPath(width, height, options, true);
 
       clipShape.setAttribute("d", d);
       maskShape.setAttribute("d", d);
       maskRect.setAttribute("width", String(width));
       maskRect.setAttribute("height", String(height));
 
-      updateBorder(effects.innerBorder, d, width, height, innerBorderEls);
+      updateBorder(effects.innerBorder, strokeD, width, height, innerBorderEls);
 
       // Outer border needs an extended mask region before the border call.
       const ob = effects.outerBorder;
       if (ob && ob.width > 0 && ob.opacity > 0) {
         padMaskAndRect(maskEl, maskRect, ob.width, width, height);
       }
-      updateBorder(ob, d, width, height, outerBorderEls);
+      updateBorder(ob, strokeD, width, height, outerBorderEls);
 
-      updateBorder(effects.middleBorder, d, width, height, middleBorderEls);
+      updateBorder(effects.middleBorder, strokeD, width, height, middleBorderEls);
 
       const rawIs = effects.innerShadow;
       const isArr: ShadowConfig[] = rawIs == null ? [] : Array.isArray(rawIs) ? rawIs : [rawIs];

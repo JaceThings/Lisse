@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
+import { svgPathProperties } from "svg-path-properties";
 import { generatePath, generateClipPath } from "../src/index.js";
+import { buildPath } from "../src/generate-path.js";
+import type { SmoothCornerOptions } from "../src/types.js";
 
 describe("generatePath", () => {
   it("returns a simple rect when all radii are 0", () => {
@@ -60,6 +63,20 @@ describe("generatePath", () => {
     const path = generatePath(400, 100, { radius: 30, smoothing: 0.6 });
     expect(path).not.toContain("NaN");
     expect(path).not.toContain("Infinity");
+  });
+
+  it("stroke path never doubles back along an edge", () => {
+    const cases: Array<{ width: number; height: number; options: SmoothCornerOptions }> = [
+      { width: 200, height: 100, options: { topLeft: 30, topRight: 30, bottomRight: 0, bottomLeft: 0 } },
+      { width: 200, height: 100, options: { topLeft: 8, topRight: 32, bottomRight: 8, bottomLeft: 32 } },
+      { width: 200, height: 100, options: { topLeft: 9, topRight: 50, bottomRight: 50, bottomLeft: 20 } },
+      { width: 100, height: 200, options: { topLeft: 0, topRight: 0, bottomRight: 50, bottomLeft: 50 } },
+    ];
+    for (const { width, height, options } of cases) {
+      const fillLength = new svgPathProperties(generatePath(width, height, options)).getTotalLength();
+      const strokeLength = new svgPathProperties(buildPath(width, height, options, true)).getTotalLength();
+      expect(strokeLength).toBeLessThan(fillLength - 1);
+    }
   });
 });
 
