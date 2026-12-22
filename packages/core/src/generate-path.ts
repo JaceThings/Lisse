@@ -95,6 +95,16 @@ function cornerOutput(
 /** Slack allowed when deciding a corner's radius has reached the cap radius. */
 const CAP_EPS = 1e-9;
 
+/** True when two corners are the same squircle curve (settings-wise). */
+function sameSquircle(a: Resolved, b: Resolved): boolean {
+  return (
+    a.curve === "squircle" &&
+    b.curve === "squircle" &&
+    a.smoothing === b.smoothing &&
+    a.preserveSmoothing === b.preserveSmoothing
+  );
+}
+
 /** True when the two corners of one end form a single continuous cap. */
 function isCapEnd(
   cx: Resolved,
@@ -104,12 +114,9 @@ function isCapEnd(
   capR: number
 ): boolean {
   return (
-    cx.curve === "squircle" &&
-    cy.curve === "squircle" &&
+    sameSquircle(cx, cy) &&
     Math.abs(nx.radius - capR) < CAP_EPS &&
-    Math.abs(ny.radius - capR) < CAP_EPS &&
-    cx.smoothing === cy.smoothing &&
-    cx.preserveSmoothing === cy.preserveSmoothing
+    Math.abs(ny.radius - capR) < CAP_EPS
   );
 }
 
@@ -217,73 +224,22 @@ export function buildPath(
   // fall through to the byte-identical template below.
   const horizontal = width >= height;
   const capR = horizontal ? height / 2 : width / 2;
+  const cap = (
+    a: Resolved,
+    b: Resolved,
+    na: NormalizedCorner,
+    nb: NormalizedCorner
+  ) => isCapEnd(a, b, na, nb, capR)
+    ? capsuleEndParams(capR, a.smoothing, a.preserveSmoothing, horizontal ? width / 2 : height / 2)
+    : null;
 
-  if (horizontal) {
-    const rightCap = isCapEnd(
-      corners.topRight, corners.bottomRight,
-      normalized.topRight, normalized.bottomRight, capR
-    );
-    const leftCap = isCapEnd(
-      corners.topLeft, corners.bottomLeft,
-      normalized.topLeft, normalized.bottomLeft, capR
-    );
-    if (rightCap || leftCap) {
-      const longHalf = width / 2;
-      const cR = rightCap
-        ? capsuleEndParams(capR, corners.topRight.smoothing, corners.topRight.preserveSmoothing, longHalf)
-        : null;
-      const cL = leftCap
-        ? capsuleEndParams(capR, corners.topLeft.smoothing, corners.topLeft.preserveSmoothing, longHalf)
-        : null;
+  const cR = horizontal ? cap(corners.topRight, corners.bottomRight, normalized.topRight, normalized.bottomRight) : null;
+  const cL = horizontal ? cap(corners.topLeft, corners.bottomLeft, normalized.topLeft, normalized.bottomLeft) : null;
 
-      // A capped end emits one cap segment, so only the uncapped end's corners
-      // are built. Each `!` below sits inside the matching `cR`/`cL` guard.
-      const oTL = cL ? null : cornerOutput(corners.topLeft, normalized.topLeft);
-      const oTR = cR ? null : cornerOutput(corners.topRight, normalized.topRight);
-      const oBR = cR ? null : cornerOutput(corners.bottomRight, normalized.bottomRight);
-      const oBL = cL ? null : cornerOutput(corners.bottomLeft, normalized.bottomLeft);
-
-      let d = "M " + r(cL ? cL.p : oTL!.p) + " 0";
-      d += " L " + r(width - (cR ? cR.p : oTR!.p)) + " 0";
-      if (cR) {
-        d += " " + drawRightCap(cR);
-      } else {
-        d += seg(oTR!.pathSegment("TR"));
-        if (!forStroke) d += " L " + r(width) + " " + r(oBR!.p);
-        d += " L " + r(width) + " " + r(height - oBR!.p);
-        d += seg(oBR!.pathSegment("BR"));
-      }
-      if (cL) {
-        d += " L " + r(cL.p) + " " + r(height);
-        d += " " + drawLeftCap(cL);
-      } else {
-        if (!forStroke) d += " L " + r(width - oBL!.p) + " " + r(height);
-        d += " L " + r(oBL!.p) + " " + r(height);
-        d += seg(oBL!.pathSegment("BL"));
-        if (!forStroke) d += " L 0 " + r(height - oTL!.p);
-        d += " L 0 " + r(oTL!.p);
-        d += seg(oTL!.pathSegment("TL"));
-      }
-      return d + " Z";
-    }
-  } else {
-    const topCap = isCapEnd(
-      corners.topLeft, corners.topRight,
-      normalized.topLeft, normalized.topRight, capR
-    );
-    const bottomCap = isCapEnd(
-      corners.bottomLeft, corners.bottomRight,
-      normalized.bottomLeft, normalized.bottomRight, capR
-    );
-    if (topCap || bottomCap) {
-      const longHalf = height / 2;
-      const cT = topCap
-        ? capsuleEndParams(capR, corners.topLeft.smoothing, corners.topLeft.preserveSmoothing, longHalf)
-        : null;
-      const cB = bottomCap
-        ? capsuleEndParams(capR, corners.bottomLeft.smoothing, corners.bottomLeft.preserveSmoothing, longHalf)
-        : null;
-
+  if (!horizontal) {
+    const cT = cap(corners.topLeft, corners.topRight, normalized.topLeft, normalized.topRight);
+    const cB = cap(corners.bottomLeft, corners.bottomRight, normalized.bottomLeft, normalized.bottomRight);
+    if (cT || cB) {
       const oTL = cT ? null : cornerOutput(corners.topLeft, normalized.topLeft);
       const oTR = cT ? null : cornerOutput(corners.topRight, normalized.topRight);
       const oBR = cB ? null : cornerOutput(corners.bottomRight, normalized.bottomRight);
@@ -316,20 +272,33 @@ export function buildPath(
     }
   }
 
-  // Every corner contributes here, so all four resolve now. When they feed the
-  // builder identical input, one lookup serves all four orients: four lookups
-  // cost 0.383 µs building four cache keys and touching the LRU four times
-  // against 0.094 µs for one — and they already returned this very object,
-  // since an identical key is the same cache entry. The per-orient string memo
-  // lives on the output, so each orient's segment stays independent.
-  const oTL = cornerOutput(corners.topLeft, normalized.topLeft);
-  const uniform =
-    sameBuilderInput(corners.topLeft, normalized.topLeft, corners.topRight, normalized.topRight) &&
-    sameBuilderInput(corners.topLeft, normalized.topLeft, corners.bottomRight, normalized.bottomRight) &&
-    sameBuilderInput(corners.topLeft, normalized.topLeft, corners.bottomLeft, normalized.bottomLeft);
-  const oTR = uniform ? oTL : cornerOutput(corners.topRight, normalized.topRight);
-  const oBR = uniform ? oTL : cornerOutput(corners.bottomRight, normalized.bottomRight);
-  const oBL = uniform ? oTL : cornerOutput(corners.bottomLeft, normalized.bottomLeft);
+  // A capped end emits one cap segment, so only the uncapped end's corners
+  // are built. Each `!` below sits inside the matching `cR`/`cL` guard.
+  let oTL: CurveBuilderOutput | null;
+  let oTR: CurveBuilderOutput | null;
+  let oBR: CurveBuilderOutput | null;
+  let oBL: CurveBuilderOutput | null;
+  if (cR || cL) {
+    oTL = cL ? null : cornerOutput(corners.topLeft, normalized.topLeft);
+    oTR = cR ? null : cornerOutput(corners.topRight, normalized.topRight);
+    oBR = cR ? null : cornerOutput(corners.bottomRight, normalized.bottomRight);
+    oBL = cL ? null : cornerOutput(corners.bottomLeft, normalized.bottomLeft);
+  } else {
+    // Every corner contributes here, so all four resolve now. When they feed the
+    // builder identical input, one lookup serves all four orients: four lookups
+    // cost 0.383 µs building four cache keys and touching the LRU four times
+    // against 0.094 µs for one — and they already returned this very object,
+    // since an identical key is the same cache entry. The per-orient string memo
+    // lives on the output, so each orient's segment stays independent.
+    oTL = cornerOutput(corners.topLeft, normalized.topLeft);
+    const uniform =
+      sameBuilderInput(corners.topLeft, normalized.topLeft, corners.topRight, normalized.topRight) &&
+      sameBuilderInput(corners.topLeft, normalized.topLeft, corners.bottomRight, normalized.bottomRight) &&
+      sameBuilderInput(corners.topLeft, normalized.topLeft, corners.bottomLeft, normalized.bottomLeft);
+    oTR = uniform ? oTL : cornerOutput(corners.topRight, normalized.topRight);
+    oBR = uniform ? oTL : cornerOutput(corners.bottomRight, normalized.bottomRight);
+    oBL = uniform ? oTL : cornerOutput(corners.bottomLeft, normalized.bottomLeft);
+  }
 
   // Each side ends with a paired L to the next corner's `p` — geometrically
   // a no-op when adjacent radii match, but otherwise a lead-in along the same
@@ -341,42 +310,36 @@ export function buildPath(
   // pathSegments are already rounded to the same precision). `seg()` skips
   // the leading space for empty corner segments (radius=0) so we never
   // emit double-spaces.
-  return (
-    "M " + r(oTL.p) + " 0" +
-    " L " + r(width - oTR.p) + " 0" +
-    seg(oTR.pathSegment("TR")) +
-    (forStroke ? "" : " L " + r(width) + " " + r(oBR.p)) +
-    " L " + r(width) + " " + r(height - oBR.p) +
-    seg(oBR.pathSegment("BR")) +
-    (forStroke ? "" : " L " + r(width - oBL.p) + " " + r(height)) +
-    " L " + r(oBL.p) + " " + r(height) +
-    seg(oBL.pathSegment("BL")) +
-    (forStroke ? "" : " L 0 " + r(height - oTL.p)) +
-    " L 0 " + r(oTL.p) +
-    seg(oTL.pathSegment("TL")) +
-    " Z"
-  );
+  let d = "M " + r(cL ? cL.p : oTL!.p) + " 0";
+  d += " L " + r(width - (cR ? cR.p : oTR!.p)) + " 0";
+  if (cR) {
+    d += " " + drawRightCap(cR);
+  } else {
+    d += seg(oTR!.pathSegment("TR"));
+    if (!forStroke) d += " L " + r(width) + " " + r(oBR!.p);
+    d += " L " + r(width) + " " + r(height - oBR!.p);
+    d += seg(oBR!.pathSegment("BR"));
+  }
+  if (cL) {
+    d += " L " + r(cL.p) + " " + r(height);
+    d += " " + drawLeftCap(cL);
+  } else {
+    if (!forStroke) d += " L " + r(width - oBL!.p) + " " + r(height);
+    d += " L " + r(oBL!.p) + " " + r(height);
+    d += seg(oBL!.pathSegment("BL"));
+    if (!forStroke) d += " L 0 " + r(height - oTL!.p);
+    d += " L 0 " + r(oTL!.p);
+    d += seg(oTL!.pathSegment("TL"));
+  }
+  return d + " Z";
 }
 
 function isUniformSquircle(c: ResolvedCorners): boolean {
   const u = c.topLeft;
-  const tr = c.topRight;
-  const br = c.bottomRight;
-  const bl = c.bottomLeft;
   return (
-    u.curve === "squircle" &&
-    tr.curve === "squircle" &&
-    tr.radius === u.radius &&
-    tr.smoothing === u.smoothing &&
-    tr.preserveSmoothing === u.preserveSmoothing &&
-    br.curve === "squircle" &&
-    br.radius === u.radius &&
-    br.smoothing === u.smoothing &&
-    br.preserveSmoothing === u.preserveSmoothing &&
-    bl.curve === "squircle" &&
-    bl.radius === u.radius &&
-    bl.smoothing === u.smoothing &&
-    bl.preserveSmoothing === u.preserveSmoothing
+    sameSquircle(u, c.topRight) && c.topRight.radius === u.radius &&
+    sameSquircle(u, c.bottomRight) && c.bottomRight.radius === u.radius &&
+    sameSquircle(u, c.bottomLeft) && c.bottomLeft.radius === u.radius
   );
 }
 
