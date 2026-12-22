@@ -4,7 +4,7 @@
 // subtree, so an overlay nested inside the clipped element can never paint an
 // outerBorder. Positioning arithmetic lives in core's overlay-placement tests.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { createApp, defineComponent, h, nextTick, ref, type App, type VNode } from "vue";
+import { createApp, defineComponent, h, nextTick, ref, Teleport, type App, type VNode } from "vue";
 import { useSmoothCorners } from "../src/use-smooth-corners.js";
 import { SmoothCorners } from "../src/smooth-corners.js";
 import type { BorderConfig, EffectsConfig } from "@lisse/core";
@@ -146,5 +146,36 @@ describe("effects overlay anchoring", () => {
     expect(svg).not.toBeNull();
     expect(svg.style.left).toBe("50px");
     expect(svg.style.top).toBe("30px");
+  });
+
+  it("moves the overlay when the element moves to a new parent", async () => {
+    const disabled = ref(true);
+    const target = document.createElement("div");
+    const Moved = defineComponent({
+      setup() {
+        const el = ref<HTMLElement | null>(null);
+        useSmoothCorners(el, { radius: 18 }, {
+          autoEffects: false,
+          effects: { outerBorder: OUTER },
+        });
+        return () =>
+          h(Teleport, { to: target, disabled: disabled.value }, [
+            h("div", { ref: el, "data-testid": "moved" }),
+          ]);
+      },
+    });
+    mount(() => h("div", { "data-testid": "home" }, [h(Moved)]));
+    document.body.appendChild(target);
+    const el = container.querySelector<HTMLElement>("[data-testid='moved']")!;
+    const home = container.querySelector<HTMLElement>("[data-testid='home']")!;
+    expect(el.parentElement).toBe(home);
+    expect(home.querySelector(":scope > svg")).not.toBeNull();
+
+    disabled.value = false;
+    await nextTick();
+    expect(el.parentElement).toBe(target);
+    expect(target.querySelector(":scope > svg")).not.toBeNull();
+    expect(home.querySelector("svg")).toBeNull();
+    target.remove();
   });
 });

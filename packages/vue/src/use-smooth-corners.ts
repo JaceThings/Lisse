@@ -309,6 +309,8 @@ export function useSmoothCorners(
   function reclaimStyles() {
     const el = attachedEl;
     if (!el) return;
+    // `<Teleport>` can move the element without replacing it.
+    if (attachedAnchor && !attachedAnchor.contains(el)) return setup(true);
     const wiped = appliedClip !== "" && el.style.clipPath === "";
     const rewritten = !!stripped && STRIPPED.some((p, i) => el.style[p] !== stripped![i]);
     if (!wiped && !rewritten) return;

@@ -108,4 +108,26 @@ describe("effects overlay anchoring", () => {
       uninstallHarness();
     }
   });
+
+  it("moves the overlay when the element moves to a new parent", () => {
+    const node = document.createElement("button");
+    grid.appendChild(node);
+    const config = {
+      corners: { radius: 18 },
+      autoEffects: false,
+      effects: { outerBorder: OUTER },
+    };
+    const action = smoothCorners(node, config);
+    actions.push(action);
+    expect(grid.querySelectorAll(":scope > svg")).toHaveLength(1);
+
+    const other = document.createElement("div");
+    container.appendChild(other);
+    other.appendChild(node);
+    action.update(config);
+
+    expect(other.querySelector(":scope > svg")).not.toBeNull();
+    expect(grid.querySelectorAll("svg")).toHaveLength(0);
+    expect(grid.style.position).toBe("");
+  });
 });

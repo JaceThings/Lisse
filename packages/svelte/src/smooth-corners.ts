@@ -41,8 +41,8 @@ export function smoothCorners(
   }
   let currentSyncKey = computeSyncKey();
 
-  // attachedAnchor is captured once and reused, so reparenting the node
-  // can't strand the SVG overlay on the old parent or leak its ref-count.
+  // The anchor the overlay is currently mounted on; detachEffects releases it
+  // when the node moves to a new parent.
   let effectsHandle: ReturnType<typeof createSvgEffects> | undefined;
   let shadowHandle: ReturnType<typeof createDropShadow> | undefined;
   let extractedResult: ReturnType<typeof extractAndStripEffects> | undefined;
@@ -117,10 +117,27 @@ export function smoothCorners(
   let lastOffsetX = 0;
   let lastOffsetY = 0;
 
+  function detachEffects(): void {
+    unobserveAnchor?.();
+    unobserveAnchor = undefined;
+    effectsHandle?.destroy();
+    effectsHandle = undefined;
+    shadowHandle?.destroy();
+    shadowHandle = undefined;
+    if (didAcquire && attachedAnchor) {
+      releasePosition(attachedAnchor);
+    }
+    attachedAnchor = null;
+    didAcquire = false;
+    lastSyncKey = null;
+  }
+
   // size comes from the resize flush's read pass; update() passes nothing and
   // takes the one-shot pendingSize extraction already measured, falling back to
   // its own read when there is none left to consume.
   function apply(measured?: Measured | MeasuredSize) {
+    // The node can be moved, e.g. by a portal action on the same element.
+    if (attachedAnchor && !attachedAnchor.contains(node)) detachEffects();
     const anchored = attachedAnchor !== null;
     attachEffects();
     const size = measured ?? pendingSize ?? getLayoutSize(node);
@@ -209,21 +226,13 @@ export function smoothCorners(
       node.style.clipPath = savedClipPath;
       node.removeAttribute("data-slot");
       node.removeAttribute("data-state");
-      effectsHandle?.destroy();
-      effectsHandle = undefined;
-      shadowHandle?.destroy();
-      shadowHandle = undefined;
+      detachEffects();
       if (extractedResult) {
         restoreStyles(node, extractedResult.savedStyles);
         extractedResult = undefined;
       }
       // Nothing may consume a size measured before the styles were restored.
       pendingSize = undefined;
-      if (didAcquire && attachedAnchor) {
-        releasePosition(attachedAnchor);
-      }
-      attachedAnchor = null;
-      didAcquire = false;
     },
   };
 }
