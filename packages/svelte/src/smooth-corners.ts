@@ -165,6 +165,26 @@ export function smoothCorners(
 
   const unobserve = observeResize(node, apply);
 
+  // A reactive `style` string compiles to `style.cssText = …`, which wipes the
+  // clip-path and the border strip on every change; an action has no
+  // after-update hook, so watch the attribute. Our own writes leave through
+  // the clip-path check.
+  let styleObserver: MutationObserver | undefined;
+  if (typeof MutationObserver !== "undefined") {
+    styleObserver = new MutationObserver(() => {
+      if (lastWidth === 0 || node.style.clipPath !== "") return;
+      if (extractedResult) {
+        // Drop the old snapshot without restoring: the new declaration is
+        // entirely the author's.
+        extractedResult = undefined;
+        setAutoExtraction(true);
+      }
+      lastSyncKey = null;
+      apply();
+    });
+    styleObserver.observe(node, { attributes: true, attributeFilter: ["style"] });
+  }
+
   return {
     update(newConfig: SmoothCornersConfig) {
       currentOptions = newConfig.corners;
@@ -182,6 +202,8 @@ export function smoothCorners(
     },
     destroy() {
       unobserve();
+      styleObserver?.disconnect();
+      styleObserver = undefined;
       unobserveAnchor?.();
       unobserveAnchor = undefined;
       node.style.clipPath = savedClipPath;

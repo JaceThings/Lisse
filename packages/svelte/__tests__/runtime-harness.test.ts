@@ -118,4 +118,23 @@ describe("Svelte adapter — runtime harness", () => {
     expect(h_.observerCount()).toBe(observersAfterMount);
     expect(h_.isObserved(node)).toBe(true);
   });
+
+  it("re-clips after the style attribute is replaced", async () => {
+    const node = makeNode();
+    node.style.cssText = "width:200px;height:100px;box-sizing:border-box;border:4px solid rgb(255,0,0)";
+    stubLayout(node);
+    const action = smoothCorners(node, { corners: { radius: 16 } });
+    actions.push(action);
+
+    h_.deliverResize(node);
+    h_.flushRaf();
+    expect(node.style.clipPath).not.toBe("");
+    expect(parseFloat(node.style.borderTopWidth)).toBe(0);
+
+    node.style.cssText = "width:200px;height:100px;box-sizing:border-box;border:4px solid rgb(255,0,0)";
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(node.style.clipPath).not.toBe("");
+    expect(parseFloat(node.style.borderTopWidth)).toBe(0);
+  });
 });
