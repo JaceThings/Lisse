@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { createApp, h, ref } from "vue";
+import { createApp, h, nextTick, ref } from "vue";
 import { SmoothCorners } from "../src/smooth-corners.js";
 
 let container: HTMLDivElement;
@@ -45,6 +45,32 @@ describe("<SmoothCorners /> Vue - wrapper-skip", () => {
     const span = container.querySelector("span");
     expect(span?.parentElement?.tagName).toBe("DIV");
     expect(span?.parentElement?.parentElement).toBe(container);
+    unmount();
+  });
+
+  it("does not turn the element into its own wrapper", async () => {
+    const autoEffects = ref(false);
+    const unmount = mount(() =>
+      h(
+        SmoothCorners,
+        {
+          corners: { radius: 20 },
+          autoEffects: autoEffects.value,
+          style: { border: "2px solid rgb(255, 0, 0)", padding: "5px" },
+        },
+        () => "hi",
+      ),
+    );
+
+    autoEffects.value = true;
+    await nextTick();
+
+    const el = container.querySelector<HTMLElement>("[data-slot='smooth-corners']");
+    expect(el).not.toBeNull();
+    const wrapper = el!.parentElement;
+    expect(wrapper).not.toBeNull();
+    expect(wrapper!.style.border).toBe("");
+    expect(wrapper!.style.padding).toBe("");
     unmount();
   });
 });

@@ -185,9 +185,11 @@ export const SmoothCorners = defineComponent({
         : h(props.as, innerProps, slots.default?.());
 
       if (needsWrapper.value) {
+        // Without a key Vue patches the unwrapped element into the wrapper,
+        // along with the consumer's styles on it.
         return h(
           "div",
-          { ref: wrapperRef, style: { position: "relative" } },
+          { key: "lisse-wrapper", ref: wrapperRef, style: { position: "relative" } },
           inner,
         );
       }
