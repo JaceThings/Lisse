@@ -104,73 +104,62 @@ describe("engine — the site's filter", () => {
     expect(el.style.filter).toBe("blur(4px)");
   });
 
-  it("composes its shadow filter over the site's, then hands it back", async () => {
+  it("never touches the site's filter or outer shadow", async () => {
     const el = candidate();
     el.style.boxShadow = "rgb(0, 0, 0) 0px 2px 4px 0px";
+    el.style.filter = "grayscale(1)";
     engine();
     await settle();
-    expect(el.style.filter).toMatch(/^drop-shadow\(/);
-    // One layer, not our own readback composed over itself each re-plan.
-    expect(el.style.filter).not.toMatch(/\) drop-shadow/);
+    expect(el.style.clipPath).toMatch(/^path\(evenodd/);
+    expect(el.style.filter).toBe("grayscale(1)");
+    expect(el.style.boxShadow).toBe("rgb(0, 0, 0) 0px 2px 4px 0px");
 
     el.style.boxShadow = "none";
+    el.style.filter = "";
     await settle();
-    expect(el.style.filter).toBe("");
+    expect(el.style.clipPath).toMatch(/^path\("/);
   });
 });
 
 describe("engine — copies of styled elements", () => {
-  const OUTER = "rgb(0, 0, 0) 0px 2px 4px 0px";
-  const INSET = "rgba(1, 4, 9, 0.24) 0px 1px 0px 0px inset";
-
-  async function styled(boxShadow = OUTER) {
+  /** An inner shadow, so the engine takes over `box-shadow` as well as the clip. */
+  async function styled() {
     const el = candidate();
-    el.style.boxShadow = boxShadow;
-    el.style.filter = "grayscale(1)";
-    const site = el.getAttribute("style")!;
+    el.style.boxShadow = "rgba(1, 4, 9, 0.24) 0px 1px 0px 0px inset";
+    const { boxShadow } = el.style;
     const e = engine();
     await settle();
-    expect(el.style.filter).toMatch(/^drop-shadow\([^)]*\)+ grayscale\(1\)$/);
-    return { el, site, engine: e };
+    expect(el.style.clipPath).toMatch(/^path\(/);
+    expect(el.style.boxShadow).toBe("none");
+    return { el, boxShadow, engine: e };
   }
 
-  it("does not add its shadow filter a second time", async () => {
-    const { el } = await styled();
-    const { filter } = el.style;
-
+  it("hands a swapped-in copy back the site's styles, not the ones it copied from us", async () => {
+    const { el, boxShadow, engine: e } = await styled();
     // How dialogs and drag previews do it: swap in a copy and position it.
     const copy = el.cloneNode(true) as HTMLElement;
     el.replaceWith(copy);
     copy.style.position = "fixed";
     await settle();
-    expect(copy.style.filter).toBe(filter);
+    expect(copy.style.clipPath).toMatch(/^path\(/);
+
+    e.setEnabled(false);
+    expect(copy.style.clipPath).toBe("");
+    expect(copy.style.boxShadow).toBe(boxShadow);
   });
 
   it("recognises a copy inserted long after the original left", async () => {
-    const { el } = await styled();
-    const { filter } = el.style;
+    const { el, boxShadow, engine: e } = await styled();
     const markup = el.outerHTML;
     el.remove();
     await settle();
 
     document.body.innerHTML = markup;
     await settle();
-    expect((document.body.firstElementChild as HTMLElement).style.filter).toBe(filter);
-  });
-
-  it("hands a copy back the site's styles, not the ones it copied from us", async () => {
-    const { el, site, engine: e } = await styled(`${OUTER}, ${INSET}`);
-    expect(el.style.boxShadow).toBe("none");
-    const copy = el.cloneNode(true) as HTMLElement;
-    document.body.appendChild(copy);
-    await settle();
-
     e.setEnabled(false);
-    const untouched = document.createElement("div");
-    untouched.setAttribute("style", site);
-    for (const prop of ["clipPath", "filter", "boxShadow"] as const) {
-      expect(copy.style[prop]).toBe(untouched.style[prop]);
-    }
+    const copy = document.body.firstElementChild as HTMLElement;
+    expect(copy.style.clipPath).toBe("");
+    expect(copy.style.boxShadow).toBe(boxShadow);
   });
 
   it("re-plans a copy that changes size", async () => {
@@ -180,7 +169,7 @@ describe("engine — copies of styled elements", () => {
     document.body.appendChild(copy);
     await settle();
     expect(copy.style.clipPath).not.toBe(el.style.clipPath);
-    expect(copy.style.filter).toBe(el.style.filter);
+    expect(copy.style.boxShadow).toBe("none");
   });
 });
 

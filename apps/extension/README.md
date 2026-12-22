@@ -5,9 +5,11 @@ corners on any website for Lisse's smooth (squircle) curves. It reads each
 element's computed `border-radius`, keeps the radius exactly as the site set it,
 and only replaces the corner geometry via `clip-path`.
 
-It leaves everything else alone. When an element carries an outer box-shadow —
-which `clip-path` would otherwise clip away — the shadow is re-expressed as an
-equivalent `drop-shadow()` filter so it survives. A uniform solid border
+It leaves everything else alone. When an element carries an outer box-shadow or
+a filter of the site's own, only the slivers between the round corner and the
+smooth one are clipped, and everything outside the box still paints. A shadow
+that is solid where it meets the element (a ring, an unblurred offset) would
+show those slivers, so such an element keeps its round corners. A uniform solid border
 (0.5–6px, same width/style/colour on all four sides) is redrawn as a stroked
 SVG that follows the smooth path: the native border paint is hidden with
 `border-color: transparent` (layout is preserved) and the stroke is injected as
@@ -145,9 +147,6 @@ The Userscripts route above covers Safari users without it.
   (some map, editor, and game UIs) can't be reached.
 - **Closed shadow roots.** Only open shadow roots are walked; closed ones are
   invisible to any content script.
-- **`filter` containing block.** Converting a shadow to `drop-shadow` sets
-  `filter`, which establishes a containing block — a rare edge case for
-  descendants positioned against a further-out ancestor.
 
 Child clipping mostly just works: `clip-path` on a parent clips its children,
 so an element that relied on `overflow: hidden` + `border-radius` to round its
