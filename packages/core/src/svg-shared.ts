@@ -44,6 +44,17 @@ export function show(el: ElementCSSInlineStyle, visible: boolean): void {
 let uid = 0;
 export function nextUid(): number { return ++uid; }
 
+let copyId: string | undefined;
+/**
+ * Id suffix unique across copies of this module: a page can load core twice,
+ * and `url(#id)` resolves to the first match in the document. The random part
+ * is drawn on first use because some server runtimes forbid it at import.
+ */
+export function uniqueId(): string {
+  copyId ??= Math.random().toString(36).slice(2, 8);
+  return `${copyId}-${nextUid()}`;
+}
+
 /** Target's border box relative to its anchor's padding box, in CSS px. */
 export interface OverlayOffset {
   x: number;

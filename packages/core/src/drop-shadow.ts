@@ -1,6 +1,6 @@
 import type { SmoothCornerOptions, ShadowConfig } from "./types.js";
 import type { OverlayOffset, PathCache } from "./svg-shared.js";
-import { attr, nextUid, hexToRgb, adjustOptions, createPathCache, createOverlay, padBounds, show, svgEl } from "./svg-shared.js";
+import { attr, uniqueId, hexToRgb, adjustOptions, createPathCache, createOverlay, padBounds, show, svgEl } from "./svg-shared.js";
 import { acquireIsolation, releaseIsolation } from "./position-ref-count.js";
 
 export interface DropShadowHandle {
@@ -19,7 +19,7 @@ function computeFilterPad(blur: number, spread: number): number {
 }
 
 function createShadowEntry(defs: Element, svg: Element) {
-  const filterId = `sc-shadow-${nextUid()}`;
+  const filterId = `sc-shadow-${uniqueId()}`;
   const filterEl = svgEl(defs, "filter", {
     id: filterId,
     filterUnits: "userSpaceOnUse",

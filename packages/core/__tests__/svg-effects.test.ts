@@ -86,6 +86,24 @@ describe("createSvgEffects", () => {
     expect(filter1.getAttribute("id")).not.toBe(filter2.getAttribute("id"));
   });
 
+  it("two copies of the module mint different ids", async () => {
+    vi.resetModules();
+    const first = await import("../src/svg-effects.js");
+    vi.resetModules();
+    const second = await import("../src/svg-effects.js");
+
+    const anchor1 = document.createElement("div");
+    const anchor2 = document.createElement("div");
+    document.body.appendChild(anchor1);
+    document.body.appendChild(anchor2);
+    first.createSvgEffects(anchor1);
+    second.createSvgEffects(anchor2);
+
+    const clip1 = anchor1.querySelector("clipPath")!.getAttribute("id");
+    const clip2 = anchor2.querySelector("clipPath")!.getAttribute("id");
+    expect(clip1).not.toBe(clip2);
+  });
+
   it("update() with visible inner border — stroke path displayed", () => {
     const handle = createSvgEffects(anchor);
     const effects: EffectsConfig = {

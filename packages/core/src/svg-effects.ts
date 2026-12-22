@@ -1,7 +1,7 @@
 import type { SmoothCornerOptions, EffectsConfig, BorderConfig, ShadowConfig, GradientConfig } from "./types.js";
 import type { OverlayOffset, PathCache } from "./svg-shared.js";
 import { buildPath } from "./generate-path.js";
-import { attr, svgEl, nextUid, hexToRgb, darkenHex, adjustOptions, isGradient, createGradientDef, updateGradientDef, darkenGradient, createPathCache, createOverlay, padBounds, show } from "./svg-shared.js";
+import { attr, svgEl, uniqueId, hexToRgb, darkenHex, adjustOptions, isGradient, createGradientDef, updateGradientDef, darkenGradient, createPathCache, createOverlay, padBounds, show } from "./svg-shared.js";
 
 export interface SvgEffectsHandle {
   update(options: SmoothCornerOptions, effects: EffectsConfig, width: number, height: number, offset?: OverlayOffset): void;
@@ -17,7 +17,7 @@ type UpdateBorder = (config: BorderConfig | undefined, d: string, width: number,
 
 function createBorder(
   kind: "inner" | "outer" | "middle",
-  id: number,
+  id: string,
   defs: Element,
   svg: Element,
   clip?: Record<string, string>,
@@ -135,7 +135,7 @@ function createBorder(
 }
 
 function createInnerShadow(defs: Element, clipGroup: Element) {
-  const uid = nextUid();
+  const uid = uniqueId();
   const maskId = `sc-ishadow-mask-${uid}`;
   const mask = svgEl(defs, "mask", { id: maskId, maskUnits: "userSpaceOnUse" });
   const maskRect = svgEl(mask, "rect", { fill: "white" });
@@ -202,7 +202,7 @@ function createInnerShadow(defs: Element, clipGroup: Element) {
  * sync with the smooth-corner path on each `update()`.
  */
 export function createSvgEffects(anchor: HTMLElement, target: HTMLElement = anchor): SvgEffectsHandle {
-  const id = nextUid();
+  const id = uniqueId();
   const clipId = `sc-clip-${id}`;
   const maskId = `sc-mask-${id}`;
 
