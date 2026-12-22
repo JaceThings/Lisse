@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { createApp, defineComponent, h, nextTick, ref, type App, type VNode } from "vue";
 import { useSmoothCorners } from "../src/use-smooth-corners.js";
 import { SmoothCorners } from "../src/smooth-corners.js";
-import type { BorderConfig } from "@lisse/core";
+import type { BorderConfig, EffectsConfig } from "@lisse/core";
 
 const OUTER: BorderConfig = { width: 3, color: "#ff0000", opacity: 1 };
 
@@ -115,5 +115,36 @@ describe("effects overlay anchoring", () => {
     show.value = false;
     await nextTick();
     expect(g.querySelectorAll("svg")).toHaveLength(0);
+  });
+
+  it("places an overlay added after mount over the element", async () => {
+    const effects = ref<EffectsConfig>({});
+    const Overlay = defineComponent({
+      setup() {
+        const el = ref<HTMLElement | null>(null);
+        useSmoothCorners(el, { radius: 18 }, { autoEffects: false, effects });
+        return () =>
+          h("div", { "data-testid": "parent" }, [
+            h("div", { ref: el, "data-testid": "target" }),
+          ]);
+      },
+    });
+    mount(() => h(Overlay));
+
+    const target = container.querySelector<HTMLElement>("[data-testid='target']")!;
+    const parent = target.parentElement!;
+    Object.defineProperty(target, "offsetWidth", { value: 100, configurable: true });
+    Object.defineProperty(target, "offsetHeight", { value: 50, configurable: true });
+    Object.defineProperty(target, "offsetLeft", { value: 50, configurable: true });
+    Object.defineProperty(target, "offsetTop", { value: 30, configurable: true });
+    Object.defineProperty(target, "offsetParent", { get: () => parent, configurable: true });
+
+    effects.value = { innerBorder: { width: 2, color: "#000", opacity: 1 } };
+    await nextTick();
+
+    const svg = parent.querySelector<SVGElement>(":scope > svg")!;
+    expect(svg).not.toBeNull();
+    expect(svg.style.left).toBe("50px");
+    expect(svg.style.top).toBe("30px");
   });
 });

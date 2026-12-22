@@ -148,12 +148,18 @@ export function useSmoothCorners(
     const { width, height } = size;
     if (width <= 0 || height <= 0) return;
 
+    const merged = mergeEffects(extractedResult, unrefOr(effectsOptions?.effects, undefined));
+    // A handle created now also positions its anchor for the first time, so a
+    // flush measured before that has stale offsets.
+    const anchored = effectsHandle !== undefined;
+    if (hasEffects(merged)) ensureHandles(el, merged);
+
     // In the guard because an anchor can move the element without resizing it;
     // threaded from the read pass so it never becomes a write-pass layout read.
     // A size threaded out of extraction carries no offsets on purpose —
     // `offsetLeft`/`offsetTop` are not computed-style reads, so taking them
     // directly here costs nothing this pass was trying to save.
-    const placed = measured && "offsetLeft" in measured ? measured : undefined;
+    const placed = anchored && measured && "offsetLeft" in measured ? measured : undefined;
     const offsetX = effectsHandle ? (placed?.offsetLeft ?? el.offsetLeft) : 0;
     const offsetY = effectsHandle ? (placed?.offsetTop ?? el.offsetTop) : 0;
 
@@ -182,8 +188,6 @@ export function useSmoothCorners(
       effectsOptions.clipPathApplied.value = true;
     }
 
-    const merged = mergeEffects(extractedResult, unrefOr(effectsOptions?.effects, undefined));
-    if (hasEffects(merged)) ensureHandles(el, merged);
     const offset: OverlayOffset = { x: offsetX, y: offsetY };
     if (effectsHandle) {
       effectsHandle.update(unref(options), merged, width, height, offset);
