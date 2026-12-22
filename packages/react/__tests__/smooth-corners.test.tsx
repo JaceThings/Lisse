@@ -41,6 +41,8 @@ function stubLayout(el: HTMLElement, width: number, height: number): void {
   Object.defineProperty(el, "offsetHeight", { value: height, configurable: true });
 }
 
+const flushCommit = (): Promise<void> => new Promise((resolve) => queueMicrotask(resolve));
+
 describe("<SmoothCorners /> - wrapper-skip", () => {
   it("renders only the as element when autoEffects=false and no effects", () => {
     act(() => {
@@ -512,7 +514,7 @@ describe("<SmoothCorners /> - lazy drop-shadow", () => {
     expect(wrapper!.style.isolation).toBe("");
   });
 
-  it("creates a drop-shadow SVG lazily when shadow is added later", () => {
+  it("creates a drop-shadow SVG lazily when shadow is added later", async () => {
     function Tester({ withShadow }: { withShadow: boolean }) {
       return (
         <SmoothCorners
@@ -541,6 +543,7 @@ describe("<SmoothCorners /> - lazy drop-shadow", () => {
     act(() => {
       root.render(<Tester withShadow={true} />);
     });
+    await flushCommit();
 
     // Shadow arriving later should create the drop-shadow SVG on demand.
     expect(wrapper.querySelectorAll("svg").length).toBe(2);
@@ -768,7 +771,7 @@ describe("<SmoothCorners /> - shadowStrategy='box-shadow'", () => {
     ).not.toBeNull();
   });
 
-  it("keeps isolation on the wrapper across a strategy flip and releases it on unmount", () => {
+  it("keeps isolation on the wrapper across a strategy flip and releases it on unmount", async () => {
     const corners = { radius: 8 };
     function Tester({ strategy }: { strategy: "svg" | "box-shadow" }) {
       return (
@@ -795,6 +798,7 @@ describe("<SmoothCorners /> - shadowStrategy='box-shadow'", () => {
     act(() => {
       root.render(<Tester strategy="svg" />);
     });
+    await flushCommit();
     expect(inner.getAttribute("data-state")).toBe("ready");
     expect(inner.style.clipPath).toBe(generateClipPath(200, 100, corners));
     expect(wrapper.style.isolation).toBe("isolate");
@@ -802,6 +806,7 @@ describe("<SmoothCorners /> - shadowStrategy='box-shadow'", () => {
     act(() => {
       root.render(<Tester strategy="box-shadow" />);
     });
+    await flushCommit();
 
     expect(
       wrapper.querySelector("[data-slot='smooth-corners-box-shadow']"),
@@ -817,7 +822,7 @@ describe("<SmoothCorners /> - shadowStrategy='box-shadow'", () => {
     expect(wrapper.style.isolation).toBe("");
   });
 
-  it("stops isolating the still-mounted wrapper once the box-shadow sibling goes", () => {
+  it("stops isolating the still-mounted wrapper once the box-shadow sibling goes", async () => {
     const shadow = { offsetX: 0, offsetY: 4, blur: 8, spread: 0, color: "#000", opacity: 0.5 };
     function Tester({ withShadow }: { withShadow: boolean }) {
       return (
@@ -836,18 +841,20 @@ describe("<SmoothCorners /> - shadowStrategy='box-shadow'", () => {
     act(() => {
       root.render(<Tester withShadow />);
     });
+    await flushCommit();
     expect(inner.getAttribute("data-state")).toBe("ready");
     expect(wrapper.style.isolation).toBe("isolate");
 
     act(() => {
       root.render(<Tester withShadow={false} />);
     });
+    await flushCommit();
     expect(wrapper.isConnected).toBe(true);
     expect(wrapper.querySelector("[data-slot='smooth-corners-box-shadow']")).toBeNull();
     expect(wrapper.style.isolation).toBe("");
   });
 
-  it("flipping strategy box-shadow→svg reattaches the SVG drop-shadow handle", () => {
+  it("flipping strategy box-shadow→svg reattaches the SVG drop-shadow handle", async () => {
     function Tester({ strategy }: { strategy: "svg" | "box-shadow" }) {
       return (
         <SmoothCorners
@@ -874,6 +881,7 @@ describe("<SmoothCorners /> - shadowStrategy='box-shadow'", () => {
     act(() => {
       root.render(<Tester strategy="svg" />);
     });
+    await flushCommit();
 
     const hasDropShadowSvg = Array.from(wrapper.querySelectorAll("svg")).some(
       (s) => (s as SVGElement).style.zIndex === "-1",
@@ -939,7 +947,7 @@ describe("<SmoothCorners /> - shadowStrategy='box-shadow'", () => {
     expect(sibling!.style.boxShadow).not.toBe("");
   });
 
-  it("places the box-shadow div over the element, not the wrapper", () => {
+  it("places the box-shadow div over the element, not the wrapper", async () => {
     const shadow = { offsetX: 0, offsetY: 4, blur: 8, spread: 0, color: "#000", opacity: 0.5 };
     function Tester({ tick }: { tick: number }) {
       return (
@@ -965,6 +973,7 @@ describe("<SmoothCorners /> - shadowStrategy='box-shadow'", () => {
     act(() => {
       root.render(<Tester tick={1} />);
     });
+    await flushCommit();
 
     const sibling = container.querySelector(
       "[data-slot='smooth-corners-box-shadow']",
@@ -976,7 +985,7 @@ describe("<SmoothCorners /> - shadowStrategy='box-shadow'", () => {
     expect(sibling.style.display).toBe("");
   });
 
-  it("hides the box-shadow div with its element", () => {
+  it("hides the box-shadow div with its element", async () => {
     const shadow = { offsetX: 0, offsetY: 4, blur: 8, spread: 0, color: "#000", opacity: 0.5 };
     function Tester({ tick }: { tick: number }) {
       return (
@@ -1000,6 +1009,7 @@ describe("<SmoothCorners /> - shadowStrategy='box-shadow'", () => {
     act(() => {
       root.render(<Tester tick={1} />);
     });
+    await flushCommit();
 
     const sibling = container.querySelector(
       "[data-slot='smooth-corners-box-shadow']",

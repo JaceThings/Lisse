@@ -18,6 +18,8 @@ import { SmoothCorners } from "../src/smooth-corners.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const flushCommit = (): Promise<void> => new Promise((resolve) => queueMicrotask(resolve));
+
 let container: HTMLDivElement;
 let root: Root;
 let h_: RuntimeHarness;
@@ -50,7 +52,7 @@ function readClipPathD(): string {
 }
 
 describe("commit-time re-clip (no resize observer involved)", () => {
-  it("tracks a size change across re-renders without a resize delivery", () => {
+  it("tracks a size change across re-renders without a resize delivery", async () => {
     const corners = { radius: 16, smoothing: 0.6 };
 
     act(() => {
@@ -62,6 +64,7 @@ describe("commit-time re-clip (no resize observer involved)", () => {
     act(() => {
       root.render(<SmoothCorners as="div" autoEffects={false} corners={corners} data-tick="1" />);
     });
+    await flushCommit();
     expect(readClipPathD()).toBe(generatePath(200, 80, corners));
 
     // The animation case: the element resized, only a re-render happens.
@@ -69,12 +72,13 @@ describe("commit-time re-clip (no resize observer involved)", () => {
     act(() => {
       root.render(<SmoothCorners as="div" autoEffects={false} corners={corners} data-tick="2" />);
     });
+    await flushCommit();
     expect(readClipPathD()).toBe(generatePath(300, 80, corners));
   });
 });
 
 describe("fallback border-radius sync", () => {
-  it("clears the fallback radius when the consumer drops its own", () => {
+  it("clears the fallback radius when the consumer drops its own", async () => {
     const corners = { radius: 16, smoothing: 0.6 };
     function Tester({ own }: { own: boolean }) {
       return (
@@ -97,6 +101,7 @@ describe("fallback border-radius sync", () => {
     act(() => {
       root.render(<Tester own={false} />);
     });
+    await flushCommit();
     expect(el.style.borderRadius).toBe("");
   });
 });
