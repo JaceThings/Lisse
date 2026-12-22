@@ -258,12 +258,21 @@ export function hasEffects(config: EffectsConfig | undefined | null): boolean {
   );
 }
 
-/** Merge auto-extracted and explicit effects; explicit wins per key. */
+/**
+ * Merge auto-extracted and explicit effects. Explicit wins per key, but an
+ * explicit `undefined` counts as not set and leaves the extracted effect alone.
+ */
 export function mergeEffects(
   extracted: ExtractedEffects | undefined,
   explicit: EffectsConfig | undefined,
 ): EffectsConfig {
-  return { ...extracted?.effects, ...explicit };
+  const merged: EffectsConfig = { ...extracted?.effects };
+  if (explicit) {
+    for (const [key, value] of Object.entries(explicit)) {
+      if (value !== undefined) (merged as Record<string, unknown>)[key] = value;
+    }
+  }
+  return merged;
 }
 
 /**

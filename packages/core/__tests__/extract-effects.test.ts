@@ -6,6 +6,7 @@ import {
   parseBoxShadow,
   extractAndStripEffects,
   restoreStyles,
+  mergeEffects,
 } from "../src/extract-effects.js";
 
 function freshDiv(): HTMLElement {
@@ -543,6 +544,33 @@ describe("restoreStyles", () => {
     expect(el.style.boxShadow).toBe("");
     expect(el.style.paddingTop).toBe("");
     expect(el.style.paddingRight).toBe("");
+  });
+});
+
+describe("mergeEffects", () => {
+  it("mergeEffects keeps an extracted effect when the explicit key is undefined", () => {
+    const element = freshDiv();
+    element.style.border = "2px solid rgb(255, 0, 0)";
+    element.style.boxShadow = "rgb(0, 0, 0) 2px 4px 8px 0px";
+    const extracted = extractAndStripEffects(element);
+    const innerShadow = {
+      offsetX: 0,
+      offsetY: 0,
+      blur: 4,
+      spread: 0,
+      color: "#000000",
+      opacity: 1,
+    };
+
+    const merged = mergeEffects(extracted, {
+      innerBorder: undefined,
+      shadow: undefined,
+      innerShadow,
+    });
+
+    expect(merged.innerBorder).toEqual(extracted.effects.innerBorder);
+    expect(merged.shadow).toEqual(extracted.effects.shadow);
+    expect(merged.innerShadow).toEqual(innerShadow);
   });
 });
 
