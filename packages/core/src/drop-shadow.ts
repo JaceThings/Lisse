@@ -1,6 +1,6 @@
 import type { SmoothCornerOptions, ShadowConfig } from "./types.js";
 import type { OverlayOffset } from "./svg-shared.js";
-import { SVG_NS, nextUid, hexToRgb, adjustOptions, createPathCache, createOverlayPlacer } from "./svg-shared.js";
+import { SVG_NS, attr, nextUid, hexToRgb, adjustOptions, createPathCache, createOverlayPlacer } from "./svg-shared.js";
 import { acquireIsolation, releaseIsolation } from "./position-ref-count.js";
 
 export interface DropShadowHandle {
@@ -37,10 +37,10 @@ function setFilterRegionUserSpace(
   shadowHeight: number,
   pad: number,
 ): void {
-  filterEl.setAttribute("x", String(-pad));
-  filterEl.setAttribute("y", String(-pad));
-  filterEl.setAttribute("width", String(shadowWidth + 2 * pad));
-  filterEl.setAttribute("height", String(shadowHeight + 2 * pad));
+  attr(filterEl, "x", -pad);
+  attr(filterEl, "y", -pad);
+  attr(filterEl, "width", shadowWidth + 2 * pad);
+  attr(filterEl, "height", shadowHeight + 2 * pad);
 }
 
 function createShadowEntry(defs: Element, svg: Element): ShadowEntry {
@@ -102,7 +102,7 @@ export function createDropShadow(anchor: HTMLElement, target: HTMLElement = anch
 
       const hasVisible = width > 0 && height > 0 && arr.some((s) => s.opacity > 0);
       if (!hasVisible) {
-        svg.style.display = "none";
+        if (svg.style.display !== "none") svg.style.display = "none";
         return;
       }
 
@@ -120,7 +120,7 @@ export function createDropShadow(anchor: HTMLElement, target: HTMLElement = anch
         const entry = pool[arr.length - 1 - i];
 
         if (s.opacity <= 0) {
-          entry.pathEl.style.display = "none";
+          if (entry.pathEl.style.display !== "none") entry.pathEl.style.display = "none";
           continue;
         }
 
@@ -129,32 +129,33 @@ export function createDropShadow(anchor: HTMLElement, target: HTMLElement = anch
         const shadowHeight = height + spread * 2;
 
         if (shadowWidth <= 0 || shadowHeight <= 0) {
-          entry.pathEl.style.display = "none";
+          if (entry.pathEl.style.display !== "none") entry.pathEl.style.display = "none";
           continue;
         }
 
         anyVisible = true;
-        entry.pathEl.style.display = "";
+        if (entry.pathEl.style.display !== "") entry.pathEl.style.display = "";
 
         const colour = hexToRgb(s.color);
 
         const adjusted = adjustOptions(options, spread);
-        entry.pathEl.setAttribute("d", getPath(shadowWidth, shadowHeight, adjusted, spread));
-        entry.pathEl.setAttribute("transform", `translate(${s.offsetX - spread},${s.offsetY - spread})`);
-        entry.pathEl.setAttribute("fill", colour);
-        entry.pathEl.setAttribute("fill-opacity", String(s.opacity));
+        attr(entry.pathEl, "d", getPath(shadowWidth, shadowHeight, adjusted, spread));
+        attr(entry.pathEl, "transform", `translate(${s.offsetX - spread},${s.offsetY - spread})`);
+        attr(entry.pathEl, "fill", colour);
+        attr(entry.pathEl, "fill-opacity", s.opacity);
 
         if (s.blur > 0) {
           const pad = computeFilterPad(s.blur, spread);
           setFilterRegionUserSpace(entry.filterEl, shadowWidth, shadowHeight, pad);
-          entry.feBlur.setAttribute("stdDeviation", String(s.blur));
-          entry.pathEl.setAttribute("filter", `url(#${entry.filterId})`);
+          attr(entry.feBlur, "stdDeviation", s.blur);
+          attr(entry.pathEl, "filter", `url(#${entry.filterId})`);
         } else {
           entry.pathEl.removeAttribute("filter");
         }
       }
 
-      svg.style.display = anyVisible ? "" : "none";
+      const display = anyVisible ? "" : "none";
+      if (svg.style.display !== display) svg.style.display = display;
     },
     destroy() {
       svg.remove();

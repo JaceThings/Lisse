@@ -757,3 +757,49 @@ describe("generatePath memoisation across update dispatches", () => {
   });
 });
 
+describe("update attribute writes", () => {
+  it("an identical update writes no attributes", () => {
+    const gradient: LinearGradientConfig = {
+      type: "linear",
+      angle: 90,
+      stops: [
+        { offset: 0, color: "#ff0000" },
+        { offset: 1, color: "#0000ff" },
+      ],
+    };
+    const styles = ["solid", "dashed", "dotted", "double", "groove", "ridge"] as const;
+
+    for (const style of styles) {
+      const handle = createSvgEffects(anchor);
+      const effects: EffectsConfig = {
+        innerBorder: { width: 6, color: gradient, opacity: 1, style },
+        outerBorder: { width: 6, color: gradient, opacity: 1, style },
+        innerShadow: {
+          offsetX: 0,
+          offsetY: 2,
+          blur: 4,
+          spread: 1,
+          color: "#000000",
+          opacity: 0.5,
+        },
+      };
+      handle.update(opts, effects, 200, 100);
+
+      const setAttribute = vi.spyOn(Element.prototype, "setAttribute");
+      const appendChild = vi.spyOn(Node.prototype, "appendChild");
+      const removeChild = vi.spyOn(Node.prototype, "removeChild");
+      try {
+        handle.update(opts, effects, 200, 100);
+        expect(setAttribute.mock.calls, style).toEqual([]);
+        expect(appendChild.mock.calls, style).toEqual([]);
+        expect(removeChild.mock.calls, style).toEqual([]);
+      } finally {
+        setAttribute.mockRestore();
+        appendChild.mockRestore();
+        removeChild.mockRestore();
+        handle.destroy();
+      }
+    }
+  });
+});
+

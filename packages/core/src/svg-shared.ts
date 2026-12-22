@@ -4,6 +4,15 @@ import { getLayoutSize, flushOffsetParents } from "./layout-size.js";
 
 export const SVG_NS = "http://www.w3.org/2000/svg";
 
+/**
+ * A resize tick rewrites ~40 attributes per element and nearly all are
+ * unchanged; Chromium still pays for every write. Skip no-op writes.
+ */
+export function attr(el: Element, name: string, value: string | number): void {
+  const next = String(value);
+  if (el.getAttribute(name) !== next) el.setAttribute(name, next);
+}
+
 /** Shared counter for unique SVG element IDs across svg-effects and drop-shadow. */
 let uid = 0;
 export function nextUid(): number { return ++uid; }
@@ -56,11 +65,13 @@ export function createOverlayPlacer(anchor: HTMLElement, target: HTMLElement) {
   let offsetParentIsAnchor: boolean | undefined;
 
   return function place(svg: SVGElement, width: number, height: number, offset?: OverlayOffset): void {
-    svg.setAttribute("width", String(width));
-    svg.setAttribute("height", String(height));
+    attr(svg, "width", width);
+    attr(svg, "height", height);
 
     if (target === anchor) {
-      svg.style.left = svg.style.top = "0px";
+      // Each style assignment rewrites the style attribute; skip no-op writes.
+      if (svg.style.left !== "0px") svg.style.left = "0px";
+      if (svg.style.top !== "0px") svg.style.top = "0px";
       return;
     }
 
@@ -69,8 +80,10 @@ export function createOverlayPlacer(anchor: HTMLElement, target: HTMLElement) {
       ? offset ?? { x: target.offsetLeft, y: target.offsetTop }
       : measureByRects(anchor, target);
 
-    svg.style.left = `${x}px`;
-    svg.style.top = `${y}px`;
+    const left = `${x}px`;
+    const top = `${y}px`;
+    if (svg.style.left !== left) svg.style.left = left;
+    if (svg.style.top !== top) svg.style.top = top;
   };
 }
 
@@ -234,15 +247,23 @@ export function angleToCoords(angleDeg: number): { x1: number; y1: number; x2: n
 }
 
 function applyStops(gradientEl: Element, stops: GradientStop[]): void {
-  while (gradientEl.lastChild) gradientEl.removeChild(gradientEl.lastChild);
-  for (const s of stops) {
-    const stop = document.createElementNS(SVG_NS, "stop");
-    stop.setAttribute("offset", String(s.offset));
-    stop.setAttribute("stop-color", s.color);
-    if (s.opacity !== undefined && s.opacity !== 1) {
-      stop.setAttribute("stop-opacity", String(s.opacity));
+  while (gradientEl.children.length > stops.length) {
+    gradientEl.removeChild(gradientEl.lastChild!);
+  }
+  for (let i = 0; i < stops.length; i++) {
+    const s = stops[i];
+    let stop = gradientEl.children[i];
+    if (!stop) {
+      stop = document.createElementNS(SVG_NS, "stop");
+      gradientEl.appendChild(stop);
     }
-    gradientEl.appendChild(stop);
+    attr(stop, "offset", s.offset);
+    attr(stop, "stop-color", s.color);
+    if (s.opacity !== undefined && s.opacity !== 1) {
+      attr(stop, "stop-opacity", s.opacity);
+    } else {
+      stop.removeAttribute("stop-opacity");
+    }
   }
 }
 
@@ -266,14 +287,14 @@ export function updateGradientDef(gradientEl: Element, config: GradientConfig): 
 function setGradientAttrs(el: Element, config: GradientConfig): void {
   if (config.type === "linear") {
     const coords = angleToCoords(config.angle ?? 0);
-    el.setAttribute("x1", String(coords.x1));
-    el.setAttribute("y1", String(coords.y1));
-    el.setAttribute("x2", String(coords.x2));
-    el.setAttribute("y2", String(coords.y2));
+    attr(el, "x1", coords.x1);
+    attr(el, "y1", coords.y1);
+    attr(el, "x2", coords.x2);
+    attr(el, "y2", coords.y2);
   } else {
-    el.setAttribute("cx", String(config.cx ?? 0.5));
-    el.setAttribute("cy", String(config.cy ?? 0.5));
-    el.setAttribute("r", String(config.r ?? 0.5));
+    attr(el, "cx", config.cx ?? 0.5);
+    attr(el, "cy", config.cy ?? 0.5);
+    attr(el, "r", config.r ?? 0.5);
   }
 }
 

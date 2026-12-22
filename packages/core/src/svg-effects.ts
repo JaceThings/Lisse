@@ -1,7 +1,7 @@
 import type { SmoothCornerOptions, EffectsConfig, BorderConfig, ShadowConfig, GradientConfig } from "./types.js";
 import type { OverlayOffset } from "./svg-shared.js";
 import { buildPath } from "./generate-path.js";
-import { SVG_NS, nextUid, hexToRgb, darkenHex, adjustOptions, isGradient, createGradientDef, updateGradientDef, darkenGradient, createPathCache, createOverlayPlacer } from "./svg-shared.js";
+import { SVG_NS, attr, nextUid, hexToRgb, darkenHex, adjustOptions, isGradient, createGradientDef, updateGradientDef, darkenGradient, createPathCache, createOverlayPlacer } from "./svg-shared.js";
 
 export interface SvgEffectsHandle {
   update(options: SmoothCornerOptions, effects: EffectsConfig, width: number, height: number, offset?: OverlayOffset): void;
@@ -9,10 +9,10 @@ export interface SvgEffectsHandle {
 }
 
 function padBounds(el: Element, pad: number, w: number, h: number): void {
-  el.setAttribute("x", String(-pad));
-  el.setAttribute("y", String(-pad));
-  el.setAttribute("width", String(w + pad * 2));
-  el.setAttribute("height", String(h + pad * 2));
+  attr(el, "x", -pad);
+  attr(el, "y", -pad);
+  attr(el, "width", w + pad * 2);
+  attr(el, "height", h + pad * 2);
 }
 
 function padMaskAndRect(mask: Element, rect: Element, pad: number, w: number, h: number): void {
@@ -112,79 +112,88 @@ function updateBorder(
   els: BorderElements,
 ): void {
   if (!config || config.width <= 0 || config.opacity <= 0) {
-    els.strokePath.style.display = "none";
+    if (els.strokePath.style.display !== "none") els.strokePath.style.display = "none";
     els.strokeGroup.removeAttribute("mask");
-    els.grooveOverlay.style.display = "none";
+    if (els.grooveOverlay.style.display !== "none") els.grooveOverlay.style.display = "none";
     removeGradient(els, "main");
     removeGradient(els, "overlay");
     return;
   }
 
   const m = els.strokeMultiplier;
-  els.strokePath.style.display = "";
-  els.strokePath.setAttribute("d", d);
-  els.strokePath.setAttribute("stroke", resolveStroke(config.color, els, "main"));
-  els.strokePath.setAttribute("stroke-width", String(config.width * m));
-  els.strokePath.setAttribute("stroke-opacity", String(config.opacity));
-
   const style = config.style ?? "solid";
-  els.strokeGroup.removeAttribute("mask");
-  els.grooveOverlay.style.display = "none";
-  els.strokePath.removeAttribute("stroke-dasharray");
-  els.strokePath.setAttribute("stroke-linecap", "butt");
-  // Overlay gradient is groove/ridge-only; re-created below if needed.
-  if (style !== "groove" && style !== "ridge") {
-    removeGradient(els, "overlay");
+  const twoTone = style === "groove" || style === "ridge";
+  const isDouble = style === "double" && config.width >= 3;
+  // groove and ridge are the same two-tone stroke with light/dark swapped:
+  // groove darkens the main stroke and keeps the overlay at the base color;
+  // ridge keeps the main stroke and darkens the overlay.
+  const dark = twoTone
+    ? isGradient(config.color) ? darkenGradient(config.color) : darkenHex(config.color)
+    : "";
+  const mainStroke = resolveStroke(style === "groove" ? dark : config.color, els, "main");
+
+  let dasharray: string | undefined;
+  let lineCap = "butt";
+  if (style === "dashed") {
+    const dashLen = Math.max(0, config.dash ?? config.width * 3);
+    const gapLen = Math.max(0, config.gap ?? config.width * 2);
+    dasharray = `${dashLen} ${gapLen}`;
+    lineCap = config.lineCap || "butt";
+  } else if (style === "dotted") {
+    const dotDash = Math.max(0, config.dash ?? 0);
+    const dotGap = Math.max(0, config.gap ?? config.width * 2);
+    dasharray = `${dotDash} ${dotGap}`;
+    lineCap = config.lineCap ?? "round";
   }
 
-  switch (style) {
-    case "dashed": {
-      const dashLen = Math.max(0, config.dash ?? config.width * 3);
-      const gapLen = Math.max(0, config.gap ?? config.width * 2);
-      els.strokePath.setAttribute("stroke-dasharray", `${dashLen} ${gapLen}`);
-      if (config.lineCap) els.strokePath.setAttribute("stroke-linecap", config.lineCap);
-      break;
+  if (els.strokePath.style.display !== "") els.strokePath.style.display = "";
+  attr(els.strokePath, "d", d);
+  attr(els.strokePath, "stroke", mainStroke);
+  attr(els.strokePath, "stroke-width", config.width * m);
+  attr(els.strokePath, "stroke-opacity", config.opacity);
+  if (dasharray !== undefined) {
+    attr(els.strokePath, "stroke-dasharray", dasharray);
+  } else {
+    els.strokePath.removeAttribute("stroke-dasharray");
+  }
+  attr(els.strokePath, "stroke-linecap", lineCap);
+
+  if (isDouble) {
+    const third = Math.round(config.width / 3);
+    attr(els.dblKnockout, "d", d);
+    if (els.padDblMask) {
+      els.padDblMask(config.width, width, height);
+    } else {
+      attr(els.dblRect, "width", width);
+      attr(els.dblRect, "height", height);
     }
-    case "dotted": {
-      const dotDash = Math.max(0, config.dash ?? 0);
-      const dotGap = Math.max(0, config.gap ?? config.width * 2);
-      els.strokePath.setAttribute("stroke-dasharray", `${dotDash} ${dotGap}`);
-      els.strokePath.setAttribute("stroke-linecap", config.lineCap ?? "round");
-      break;
+    if (m === 2) {
+      // Only half the one-sided stroke is visible, so the knockout covers
+      // 0..2/3 of that half and the restore paints the first third back.
+      attr(els.dblKnockout, "stroke-width", third * 4);
+      attr(els.dblRestore, "d", d);
+      attr(els.dblRestore, "stroke-width", third * 2);
+    } else {
+      attr(els.dblKnockout, "stroke-width", third);
+      attr(els.dblRestore, "stroke-width", 0);
     }
-    case "double":
-      if (config.width >= 3) {
-        const third = Math.round(config.width / 3);
-        els.dblKnockout.setAttribute("d", d);
-        els.dblRect.setAttribute("width", String(width));
-        els.dblRect.setAttribute("height", String(height));
-        if (els.padDblMask) els.padDblMask(config.width, width, height);
-        if (m === 2) {
-          // Only half the one-sided stroke is visible, so the knockout covers
-          // 0..2/3 of that half and the restore paints the first third back.
-          els.dblKnockout.setAttribute("stroke-width", String(third * 4));
-          els.dblRestore.setAttribute("d", d);
-          els.dblRestore.setAttribute("stroke-width", String(third * 2));
-        } else {
-          els.dblKnockout.setAttribute("stroke-width", String(third));
-        }
-        els.strokeGroup.setAttribute("mask", `url(#${els.dblMaskId})`);
-      }
-      break;
-    // groove and ridge are the same two-tone stroke with light/dark swapped:
-    // groove darkens the main stroke and keeps the overlay at the base color;
-    // ridge keeps the main stroke and darkens the overlay.
-    case "groove":
-    case "ridge": {
-      const dark = isGradient(config.color) ? darkenGradient(config.color) : darkenHex(config.color);
-      if (style === "groove") els.strokePath.setAttribute("stroke", resolveStroke(dark, els, "main"));
-      els.grooveOverlay.style.display = "";
-      els.grooveOverlay.setAttribute("d", d);
-      els.grooveOverlay.setAttribute("stroke", resolveStroke(style === "groove" ? config.color : dark, els, "overlay"));
-      els.grooveOverlay.setAttribute("stroke-width", String(config.width * m / 2));
-      els.grooveOverlay.setAttribute("stroke-opacity", String(config.opacity));
-      break;
-    }
+    attr(els.strokeGroup, "mask", `url(#${els.dblMaskId})`);
+  } else {
+    els.strokeGroup.removeAttribute("mask");
+  }
+
+  if (twoTone) {
+    const overlayStroke = resolveStroke(
+      style === "groove" ? config.color : dark, els, "overlay",
+    );
+    if (els.grooveOverlay.style.display !== "") els.grooveOverlay.style.display = "";
+    attr(els.grooveOverlay, "d", d);
+    attr(els.grooveOverlay, "stroke", overlayStroke);
+    attr(els.grooveOverlay, "stroke-width", config.width * m / 2);
+    attr(els.grooveOverlay, "stroke-opacity", config.opacity);
+  } else {
+    if (els.grooveOverlay.style.display !== "none") els.grooveOverlay.style.display = "none";
+    removeGradient(els, "overlay");
   }
 }
 
@@ -368,7 +377,7 @@ export function createSvgEffects(anchor: HTMLElement, target: HTMLElement = anch
       if (width <= 0 || height <= 0) return;
 
       place(svg, width, height, offset);
-      svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+      attr(svg, "viewBox", `0 0 ${width} ${height}`);
 
       getPath.setOptions(options);
       const d = getPath(width, height, options, 0);
@@ -376,20 +385,21 @@ export function createSvgEffects(anchor: HTMLElement, target: HTMLElement = anch
       // mixed-radius corners; uniform radii have none, so reuse d there.
       const strokeD = "radius" in options ? d : buildPath(width, height, options, true);
 
-      clipShape.setAttribute("d", d);
-      maskShape.setAttribute("d", d);
-      maskRect.setAttribute("width", String(width));
-      maskRect.setAttribute("height", String(height));
+      attr(clipShape, "d", d);
+      attr(maskShape, "d", d);
 
-      updateBorder(effects.innerBorder, strokeD, width, height, innerBorderEls);
-
-      // Outer border needs an extended mask region before the border call.
       const ob = effects.outerBorder;
+      // The outer mask region is padded for the border; otherwise it is the
+      // plain box. Write one or the other, never both.
       if (ob && ob.width > 0 && ob.opacity > 0) {
         padMaskAndRect(maskEl, maskRect, ob.width, width, height);
+      } else {
+        attr(maskRect, "width", width);
+        attr(maskRect, "height", height);
       }
-      updateBorder(ob, strokeD, width, height, outerBorderEls);
 
+      updateBorder(effects.innerBorder, strokeD, width, height, innerBorderEls);
+      updateBorder(ob, strokeD, width, height, outerBorderEls);
       updateBorder(effects.middleBorder, strokeD, width, height, middleBorderEls);
 
       const rawIs = effects.innerShadow;
@@ -407,11 +417,11 @@ export function createSvgEffects(anchor: HTMLElement, target: HTMLElement = anch
         const entry = innerShadowPool[i];
 
         if (is.opacity <= 0) {
-          entry.rect.style.display = "none";
+          if (entry.rect.style.display !== "none") entry.rect.style.display = "none";
           continue;
         }
 
-        entry.rect.style.display = "";
+        if (entry.rect.style.display !== "") entry.rect.style.display = "";
 
         const spread = is.spread;
         const pad = Math.max(is.blur * 3, 20) + Math.max(Math.abs(is.offsetX), Math.abs(is.offsetY)) + Math.abs(spread);
@@ -422,21 +432,21 @@ export function createSvgEffects(anchor: HTMLElement, target: HTMLElement = anch
         const cutW = width - spread * 2;
         const cutH = height - spread * 2;
         const cutOpts = spread !== 0 ? adjustOptions(options, -spread) : options;
-        entry.maskCutout.setAttribute("d",
+        attr(entry.maskCutout, "d",
           cutW > 0 && cutH > 0 ? getPath(cutW, cutH, cutOpts, -spread) : "");
-        entry.maskCutout.setAttribute("transform",
+        attr(entry.maskCutout, "transform",
           `translate(${is.offsetX + spread},${is.offsetY + spread})`);
 
         if (is.blur > 0) {
-          entry.feBlur.setAttribute("stdDeviation", String(is.blur));
-          entry.blurGroup.setAttribute("filter", `url(#${entry.filterId})`);
+          attr(entry.feBlur, "stdDeviation", is.blur);
+          attr(entry.blurGroup, "filter", `url(#${entry.filterId})`);
         } else {
           entry.blurGroup.removeAttribute("filter");
         }
 
         padBounds(entry.rect, pad, width, height);
-        entry.rect.setAttribute("fill", hexToRgb(is.color));
-        entry.rect.setAttribute("fill-opacity", String(is.opacity));
+        attr(entry.rect, "fill", hexToRgb(is.color));
+        attr(entry.rect, "fill-opacity", is.opacity);
       }
     },
     destroy() {
