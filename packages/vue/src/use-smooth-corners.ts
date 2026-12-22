@@ -2,6 +2,7 @@ import {
   watch,
   computed,
   onMounted,
+  onUpdated,
   onBeforeUnmount,
   unref,
   type Ref,
@@ -61,6 +62,8 @@ function unrefOr<T, D>(r: MaybeRef<T> | undefined, fallback: D): T | D {
   return r !== undefined ? unref(r) : fallback;
 }
 
+const STRIPPED = ["border", "boxShadow", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const;
+
 // Applies a smooth-cornered clip-path to a template ref, reactive to option
 // changes and auto-resizing via a shared ResizeObserver.
 export function useSmoothCorners(
@@ -77,6 +80,12 @@ export function useSmoothCorners(
   let effectsHandle: ReturnType<typeof createSvgEffects> | undefined;
   let shadowHandle: ReturnType<typeof createDropShadow> | undefined;
   let extractedResult: ReturnType<typeof extractAndStripEffects> | undefined;
+  // Inline values read back right after extraction, so a re-render that
+  // rewrites them (Vue re-patches every style key) can be detected.
+  let stripped: string[] | undefined;
+  // The clip-path read back right after syncAll writes it; a re-render with a
+  // string `style` replaces cssText and clears it to "".
+  let appliedClip = "";
   // Captured at attach so cleanup releases the same element we acquired on,
   // even if the target is reparented before unmount.
   let attachedAnchor: HTMLElement | null = null;
@@ -110,6 +119,14 @@ export function useSmoothCorners(
     JSON.stringify(unrefOr(effectsOptions?.effects, null)),
   );
   const syncKey = computed(() => `${optionsKey.value}|${effectsKey.value}`);
+
+  // Read the inline values back right after extraction so a later re-render
+  // rewriting them can be detected.
+  function extract(el: HTMLElement) {
+    extractedResult = extractAndStripEffects(el);
+    pendingSize = extractedResult.size;
+    stripped = STRIPPED.map((p) => el.style[p]);
+  }
 
   // Attach or top-up the effects overlay. The anchor is captured once and
   // reused, so a late-arriving shadow piggy-backs on the same ref-counted
@@ -175,6 +192,7 @@ export function useSmoothCorners(
     lastOffsetY = offsetY;
 
     el.style.clipPath = generateClipPath(width, height, unref(options));
+    appliedClip = el.style.clipPath;
     el.setAttribute("data-state", "ready");
 
     // The clip-path is the silhouette now; drop the SSR border-radius fallback
@@ -226,8 +244,7 @@ export function useSmoothCorners(
     // Auto-extract CSS effects before first sync so handles are created with
     // the merged config on the first observeResize tick.
     if (unrefOr(effectsOptions?.autoEffects, true)) {
-      extractedResult = extractAndStripEffects(el);
-      pendingSize = extractedResult.size;
+      extract(el);
     }
 
     // Eager handle creation so the overlay exists before the resize observer's
@@ -253,6 +270,8 @@ export function useSmoothCorners(
       restoreStyles(attachedEl, extractedResult.savedStyles);
     }
     extractedResult = undefined;
+    stripped = undefined;
+    appliedClip = "";
 
     if (didAcquire && attachedAnchor) {
       releasePosition(attachedAnchor);
@@ -288,6 +307,45 @@ export function useSmoothCorners(
     savedClipPath = undefined;
   }
 
+  // Vue re-patches every key of an object `style` on each re-render, and
+  // replaces cssText for a string `style`, so our stripped declarations (and a
+  // string style's clip-path) come back authored. Reclaim them.
+  function reclaimStyles() {
+    const el = attachedEl;
+    if (!el || !appliedClip) return;
+    const wiped = el.style.clipPath === "";
+    const rewritten = !!stripped && STRIPPED.some((p, i) => el.style[p] !== stripped![i]);
+    if (!wiped && !rewritten) return;
+    if (extractedResult) {
+      if (!wiped) {
+        let boxShadow: string | undefined;
+        if (el.style.boxShadow !== stripped?.[1]) boxShadow = el.style.boxShadow;
+        const pads: Partial<Record<"paddingTop" | "paddingRight" | "paddingBottom" | "paddingLeft", string>> = {};
+        const paddings = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const;
+        for (let i = 0; i < paddings.length; i++) {
+          const p = paddings[i];
+          const value = el.style[p];
+          // An empty padding is a `var()` shorthand hiding its longhands.
+          if (value !== stripped?.[i + 2] && value !== "") pads[p] = value;
+        }
+        // Put the author's new state back over the extracted snapshot before
+        // re-extracting. Border is not collected: extraction is a mount-time
+        // snapshot, and a longhand patched onto the stripped border does not
+        // read back as a usable shorthand.
+        restoreStyles(el, extractedResult.savedStyles);
+        if (boxShadow !== undefined) el.style.boxShadow = boxShadow;
+        for (const p of paddings) {
+          const value = pads[p];
+          if (value !== undefined) el.style[p] = value;
+        }
+      }
+      // When wiped, the new declaration is entirely the author's; nothing to restore.
+      extract(el);
+    }
+    lastSyncKey = null;
+    syncAll();
+  }
+
   // Wrapped so the watcher's (newValue, oldValue) args aren't mistaken for
   // `force`.
   watch(() => unref(target), () => setup());
@@ -305,5 +363,6 @@ export function useSmoothCorners(
   }
 
   onMounted(() => setup());
+  onUpdated(reclaimStyles);
   onBeforeUnmount(cleanup);
 }

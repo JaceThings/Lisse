@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { createApp, h, ref, nextTick, type App } from "vue";
+import { createApp, defineComponent, h, ref, nextTick, type App } from "vue";
 import {
   installHarness,
   uninstallHarness,
   type RuntimeHarness,
 } from "../../core/__tests__/harness/runtime-harness.ts";
 import { SmoothCorners } from "../src/smooth-corners.js";
+import { useSmoothCorners } from "../src/use-smooth-corners.js";
 
 let container: HTMLDivElement;
 let h_: RuntimeHarness;
@@ -163,6 +164,97 @@ describe("Vue adapter — runtime harness", () => {
     expect(el.style.clipPath).toBe(clipped);
     expect(el.getAttribute("data-state")).toBe("ready");
     expect(h_.isObserved(el)).toBe(true);
+  });
+});
+
+describe("Vue adapter — inline style rewrites", () => {
+  const sized = { width: "100px", height: "50px", boxSizing: "border-box" as const };
+
+  it("keeps an inline border stripped across a re-render", async () => {
+    const cls = ref("a");
+    mount(() =>
+      h(SmoothCorners, {
+        as: "div",
+        corners: { radius: 16 },
+        class: cls.value,
+        style: {
+          ...sized,
+          border: "4px solid rgb(255, 0, 0)",
+          padding: "10px",
+          boxShadow: "0 2px 4px rgb(0,0,0)",
+        },
+      }),
+    );
+    const el = getInner();
+    stubLayout(el, 100, 50);
+    h_.deliverResize(el, 100, 50);
+    h_.flushRaf();
+
+    expect(parseFloat(el.style.borderTopWidth)).toBe(0);
+    expect(el.style.boxShadow).toBe("none");
+    expect(el.style.paddingTop).toBe("14px");
+    const strippedBorder = el.style.border;
+
+    cls.value = "b";
+    await nextTick();
+    expect(el.getAttribute("class")).toBe("b");
+    expect(parseFloat(el.style.borderTopWidth)).toBe(0);
+    expect(el.style.boxShadow).toBe("none");
+    expect(el.style.paddingTop).toBe("14px");
+    expect(el.style.border).toBe(strippedBorder);
+
+    cls.value = "c";
+    await nextTick();
+    expect(el.style.border).toBe(strippedBorder);
+    expect(el.style.boxShadow).toBe("none");
+    expect(el.style.paddingTop).toBe("14px");
+  });
+
+  it("follows an inline padding change without losing the border's share", async () => {
+    const padding = ref("10px");
+    mount(() =>
+      h(SmoothCorners, {
+        as: "div",
+        corners: { radius: 16 },
+        style: { ...sized, border: "4px solid rgb(255, 0, 0)", padding: padding.value },
+      }),
+    );
+    const el = getInner();
+    stubLayout(el, 100, 50);
+    h_.deliverResize(el, 100, 50);
+    h_.flushRaf();
+    expect(el.style.paddingTop).toBe("14px");
+
+    padding.value = "20px";
+    await nextTick();
+    expect(parseFloat(el.style.borderTopWidth)).toBe(0);
+    expect(el.style.paddingTop).toBe("24px");
+  });
+
+  it("keeps the clip-path when a string style is rewritten", async () => {
+    const color = ref("red");
+    const Plain = defineComponent({
+      setup() {
+        const el = ref<HTMLElement | null>(null);
+        useSmoothCorners(el, { radius: 16 });
+        return () =>
+          h("div", {
+            ref: el,
+            style: "width:100px;height:50px;box-sizing:border-box;color:" + color.value,
+          });
+      },
+    });
+    mount(() => h(Plain));
+    const el = getInner();
+    stubLayout(el, 100, 50);
+    h_.deliverResize(el, 100, 50);
+    h_.flushRaf();
+    expect(el.style.clipPath).not.toBe("");
+
+    color.value = "blue";
+    await nextTick();
+    expect(el.style.color).toBe("blue");
+    expect(el.style.clipPath).not.toBe("");
   });
 });
 
