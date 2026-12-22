@@ -1,5 +1,17 @@
 # @lisse/extension
 
+## 0.1.13
+
+### Patch Changes
+
+- 3023763: **Dialogs no longer freeze while they close.** Many sites play a closing animation, or drag a preview, on a copy of the element. The copy carried the extension's inline styles with it, the extension read them as the site's own, and added its shadow filter and border on top a second time. A dialog with five shadows ended up with ten chained blurs, more than the browser could draw in a frame. The extension now recognises its own styles on a copy and leaves them as they are. Turning it off also gives a copy back the site's styles, where it used to keep the extension's.
+- 863cc45: **Outer shadows are back.** The extension turned an outer `box-shadow` into a `drop-shadow()` filter so that clipping the corners wouldn't remove it. A browser clips after it filters, so the shadow was cut off all the same, and the blurs were still drawn. The site's own shadow now stays, and only the corners are clipped. A `drop-shadow()` or `blur()` the site puts on an element is no longer cut off either.
+
+  Elements with a shadow that is solid at the edge, such as an unblurred offset, now keep their round corners along with the shadow. They used to lose it.
+
+- Updated dependencies [520200f]
+  - @lisse/core@0.7.4
+
 ## 0.1.12
 
 ### Patch Changes
