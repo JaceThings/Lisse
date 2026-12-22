@@ -682,6 +682,29 @@ describe("gradient borders", () => {
     const innerStroke = visibleInnerStroke(svg);
     expect(innerStroke!.getAttribute("stroke")).toMatch(/^url\(#/);
   });
+
+  it("replaces the gradient element when the type switches", () => {
+    const handle = createSvgEffects(anchor);
+    const svg = anchor.querySelector("svg")!;
+    const paint = (color: LinearGradientConfig | RadialGradientConfig) => {
+      handle.update(opts, {
+        innerBorder: { width: 2, color, opacity: 1 },
+      }, 200, 100);
+      const stroke = visibleInnerStroke(svg)!;
+      const id = stroke.getAttribute("stroke")!.match(/url\(#(.+)\)/)![1];
+      return svg.querySelector(`#${id}`)!;
+    };
+
+    const first = paint(linearGrad);
+    expect(first.localName).toBe("linearGradient");
+
+    const second = paint(radialGrad);
+    expect(second.localName).toBe("radialGradient");
+
+    const third = paint(linearGrad);
+    expect(third.localName).toBe("linearGradient");
+    expect(third.hasAttribute("cx")).toBe(false);
+  });
 });
 
 describe("generatePath memoisation across update dispatches", () => {

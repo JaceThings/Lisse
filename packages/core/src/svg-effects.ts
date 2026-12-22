@@ -46,6 +46,8 @@ function createBorder(
       clear(slot);
       return color;
     }
+    // The element's tag is its gradient type, so a type switch needs a new one.
+    if ((gradients[slot]?.localName === "linearGradient") !== (color.type === "linear")) clear(slot);
     let el = gradients[slot];
     if (el) updateGradientDef(el, color);
     else gradients[slot] = el = createGradientDef(defs, color, gradientIds[slot]);
