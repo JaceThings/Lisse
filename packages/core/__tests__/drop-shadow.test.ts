@@ -75,6 +75,19 @@ describe("createDropShadow", () => {
     expect(anchor.style.isolation).toBe("auto");
   });
 
+  it("destroying twice keeps a sibling handle's isolation", () => {
+    const a = createDropShadow(anchor);
+    const b = createDropShadow(anchor);
+    expect(anchor.style.isolation).toBe("isolate");
+
+    a.destroy();
+    a.destroy();
+    expect(anchor.style.isolation).toBe("isolate");
+
+    b.destroy();
+    expect(anchor.style.isolation).toBe("");
+  });
+
   it("SVG has correct z-index:-1 positioning", () => {
     createDropShadow(anchor);
     const svg = anchor.querySelector("svg")!;

@@ -118,8 +118,7 @@ export function createDropShadow(anchor: HTMLElement, target: HTMLElement = anch
       overlay.show(anyVisible);
     },
     destroy() {
-      overlay.destroy();
-      releaseIsolation(anchor);
+      if (overlay.destroy()) releaseIsolation(anchor);
     },
   };
 }
