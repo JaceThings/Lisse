@@ -370,13 +370,13 @@ export function createSvgEffects(anchor: HTMLElement, target: HTMLElement = anch
   };
 
   const getPath = createPathCache();
-  const place = createOverlayPlacer(anchor, target);
+  const overlay = createOverlayPlacer(anchor, target, svg);
 
   return {
     update(options, effects, width, height, offset) {
       if (width <= 0 || height <= 0) return;
 
-      place(svg, width, height, offset);
+      overlay.place(width, height, offset);
       attr(svg, "viewBox", `0 0 ${width} ${height}`);
 
       getPath.setOptions(options);
@@ -450,7 +450,7 @@ export function createSvgEffects(anchor: HTMLElement, target: HTMLElement = anch
       }
     },
     destroy() {
-      svg.remove();
+      overlay.destroy();
     },
   };
 }

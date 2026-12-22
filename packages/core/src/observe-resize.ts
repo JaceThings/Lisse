@@ -1,4 +1,5 @@
 import { getLayoutSize, flushOffsetParents, type MeasuredSize } from "./layout-size.js";
+import { isHidden, setHidden } from "./svg-shared.js";
 
 /**
  * Border-box size per `getLayoutSize`, plus the element's offset within its
@@ -56,20 +57,28 @@ function flush() {
   // measured size, the re-clip lands a frame later, because the observer
   // necessarily fires again with the new box.
   const sizes = new Map<Element, Measured>();
+  const hidden = new Map<Element, boolean>();
   for (const el of elements) {
     if (!callbackMap.has(el)) continue;
     const node = el as HTMLElement;
     const cs = window.getComputedStyle(node);
     const size = getLayoutSize(node, cs);
-    // First measurement only: the write pass needs the offset parent, and
-    // later resize ticks can reuse the handle's cached decision for free.
-    if (!lastMeasured.has(el)) flushOffsetParents.set(el, node.offsetParent);
+    // display:none (on the element or an ancestor) leaves no box at all, while a
+    // px-sized element still computes its specified width and height.
+    const boxless = node.getClientRects().length === 0;
+    hidden.set(el, boxless || size.width <= 0 || size.height <= 0);
+    // First measurement only, plus a re-shown element: the write pass needs the
+    // offset parent, and later resize ticks can reuse the handle's cached
+    // decision for free.
+    if (!lastMeasured.has(el) || isHidden(el)) flushOffsetParents.set(el, node.offsetParent);
     // An element that specifies no writing mode of its own resolves to "" under
     // happy-dom, and so does a detached element in Chrome; the CSS initial value
     // is horizontal-tb, so "" is horizontal.
     lastMeasured.set(el, {
-      width: size.width,
-      height: size.height,
+      // Record no box, so the observer's notification when it is shown again
+      // counts as news.
+      width: boxless ? 0 : size.width,
+      height: boxless ? 0 : size.height,
       horizontal: cs.writingMode === "horizontal-tb" || cs.writingMode === "",
     });
     sizes.set(el, { ...size, offsetLeft: node.offsetLeft, offsetTop: node.offsetTop });
@@ -78,12 +87,14 @@ function flush() {
   // WRITE PASS: invoke callbacks with the pre-read size.
   try {
     for (const el of elements) {
+      const size = sizes.get(el);
+      if (!size) continue;
+      setHidden(el, hidden.get(el)!, { x: size.offsetLeft, y: size.offsetTop });
       const cbs = callbackMap.get(el);
       // Snapshot: a callback may sync-unsubscribe a sibling (e.g. an unmount
       // triggered by the first sync's layout) and could otherwise disconnect
       // the shared observer mid-flush.
       if (cbs) {
-        const size = sizes.get(el);
         for (const cb of [...cbs]) cb(size);
       }
     }

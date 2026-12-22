@@ -23,6 +23,22 @@ export interface OverlayOffset {
   y: number;
 }
 
+/** Targets the last resize flush found without a box; their overlays hide with them. */
+const hiddenTargets = new WeakSet<Element>();
+const overlaySyncs = new WeakMap<Element, Set<(offset: OverlayOffset) => void>>();
+
+export function isHidden(target: Element): boolean {
+  return hiddenTargets.has(target);
+}
+
+/** Record whether `target` has a box, and hide or re-place its overlays when that changed. */
+export function setHidden(target: Element, hidden: boolean, offset: OverlayOffset): void {
+  if (hidden === hiddenTargets.has(target)) return;
+  if (hidden) hiddenTargets.add(target);
+  else hiddenTargets.delete(target);
+  overlaySyncs.get(target)?.forEach((sync) => sync(offset));
+}
+
 /**
  * Screen-space rect delta converted back to the anchor's own CSS px: un-scaled
  * by any ancestor transform, shifted from border edge to padding edge, and
@@ -60,27 +76,66 @@ function measureByRects(anchor: HTMLElement, target: HTMLElement): OverlayOffset
  * branch likewise misses a positioned ancestor inserted between anchor and
  * target after mount — re-check in the flush's read pass, where layout is
  * already clean, if that ever comes up.
+ *
+ * While `target` has no box the overlay hides, and it is re-placed when the
+ * target gets a box again.
  */
-export function createOverlayPlacer(anchor: HTMLElement, target: HTMLElement) {
+export function createOverlayPlacer(anchor: HTMLElement, target: HTMLElement, svg: SVGElement) {
   let offsetParentIsAnchor: boolean | undefined;
+  let visible = true;
 
-  return function place(svg: SVGElement, width: number, height: number, offset?: OverlayOffset): void {
-    attr(svg, "width", width);
-    attr(svg, "height", height);
-
+  function position(offset?: OverlayOffset): void {
     if (target === anchor) {
       svg.style.left = "0px";
       svg.style.top = "0px";
       return;
     }
+    if (hiddenTargets.has(target)) return;
 
-    offsetParentIsAnchor ??= flushOffsetParents.get(target) === anchor || target.offsetParent === anchor;
-    const { x, y } = offsetParentIsAnchor
+    let isAnchor = offsetParentIsAnchor;
+    if (isAnchor === undefined) {
+      isAnchor = flushOffsetParents.get(target) === anchor || target.offsetParent === anchor;
+      // No offset parent can mean "not laid out yet", so only a real one settles it.
+      if (isAnchor || target.offsetParent) offsetParentIsAnchor = isAnchor;
+    }
+    const { x, y } = isAnchor
       ? offset ?? { x: target.offsetLeft, y: target.offsetTop }
       : measureByRects(anchor, target);
 
     svg.style.left = `${x}px`;
     svg.style.top = `${y}px`;
+  }
+
+  function syncDisplay(): void {
+    svg.style.display = visible && !hiddenTargets.has(target) ? "" : "none";
+  }
+
+  const sync = (offset: OverlayOffset) => {
+    position(offset);
+    syncDisplay();
+  };
+  let syncs = overlaySyncs.get(target);
+  if (!syncs) {
+    syncs = new Set();
+    overlaySyncs.set(target, syncs);
+  }
+  syncs.add(sync);
+  syncDisplay();
+
+  return {
+    place(width: number, height: number, offset?: OverlayOffset): void {
+      attr(svg, "width", width);
+      attr(svg, "height", height);
+      position(offset);
+    },
+    show(next: boolean): void {
+      visible = next;
+      syncDisplay();
+    },
+    destroy(): void {
+      syncs.delete(sync);
+      svg.remove();
+    },
   };
 }
 

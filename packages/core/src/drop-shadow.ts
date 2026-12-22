@@ -94,7 +94,7 @@ export function createDropShadow(anchor: HTMLElement, target: HTMLElement = anch
   const pool: ShadowEntry[] = [];
 
   const getPath = createPathCache();
-  const place = createOverlayPlacer(anchor, target);
+  const overlay = createOverlayPlacer(anchor, target, svg);
 
   return {
     update(options, shadow, width, height, offset) {
@@ -102,11 +102,11 @@ export function createDropShadow(anchor: HTMLElement, target: HTMLElement = anch
 
       const hasVisible = width > 0 && height > 0 && arr.some((s) => s.opacity > 0);
       if (!hasVisible) {
-        svg.style.display = "none";
+        overlay.show(false);
         return;
       }
 
-      place(svg, width, height, offset);
+      overlay.place(width, height, offset);
 
       while (pool.length < arr.length) pool.push(createShadowEntry(defs, svg));
       while (pool.length > arr.length) removeShadowEntry(pool.pop()!);
@@ -154,10 +154,10 @@ export function createDropShadow(anchor: HTMLElement, target: HTMLElement = anch
         }
       }
 
-      svg.style.display = anyVisible ? "" : "none";
+      overlay.show(anyVisible);
     },
     destroy() {
-      svg.remove();
+      overlay.destroy();
       releaseIsolation(anchor);
     },
   };
