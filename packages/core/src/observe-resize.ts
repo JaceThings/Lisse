@@ -63,14 +63,14 @@ function flush() {
     const node = el as HTMLElement;
     const cs = window.getComputedStyle(node);
     const size = getLayoutSize(node, cs);
+    // A first measurement, or one of an element that is or may be hidden: both
+    // the box and the offset parent need a fresh look. Plain resize ticks skip it.
     // display:none (on the element or an ancestor) leaves no box at all, while a
     // px-sized element still computes its specified width and height.
-    const boxless = node.getClientRects().length === 0;
+    const unsettled = !lastMeasured.has(el) || isHidden(el);
+    const boxless = unsettled && node.getClientRects().length === 0;
+    if (unsettled) flushOffsetParents.set(el, node.offsetParent);
     hidden.set(el, boxless || size.width <= 0 || size.height <= 0);
-    // First measurement only, plus a re-shown element: the write pass needs the
-    // offset parent, and later resize ticks can reuse the handle's cached
-    // decision for free.
-    if (!lastMeasured.has(el) || isHidden(el)) flushOffsetParents.set(el, node.offsetParent);
     // An element that specifies no writing mode of its own resolves to "" under
     // happy-dom, and so does a detached element in Chrome; the CSS initial value
     // is horizontal-tb, so "" is horizontal.
@@ -121,6 +121,8 @@ function getObserver(): ResizeObserver {
         if (last?.horizontal && box && box.inlineSize === last.width && box.blockSize === last.height) {
           continue;
         }
+        // An empty box may mean display:none, so have the flush look again.
+        if (!box?.inlineSize && !box?.blockSize) lastMeasured.delete(entry.target);
         pendingElements.add(entry.target);
         queued = true;
       }

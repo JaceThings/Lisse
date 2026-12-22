@@ -216,7 +216,12 @@ describe("hidden overlays", () => {
     });
 
     try {
+      harness.flushRaf();
+      expect(effectsSvg.style.display).toBe("");
+      expect(shadowSvg.style.display).toBe("");
+
       localTarget.getClientRects = () => [] as unknown as DOMRectList;
+      harness.deliverResize(localTarget, 0, 0);
       harness.flushRaf();
       expect(effectsSvg.style.display).toBe("none");
       expect(shadowSvg.style.display).toBe("none");
@@ -378,6 +383,38 @@ describe("hidden overlays", () => {
       delete (localTarget as Partial<HTMLElement>).getClientRects;
       harness.deliverResize(localTarget, 72, 72);
       expect(harness.pendingRafCount()).toBe(1);
+    } finally {
+      unsub();
+      uninstallHarness();
+    }
+  });
+
+  it("asks for client rects only on the first measurement of a visible element", () => {
+    const harness = installHarness();
+    const localAnchor = document.createElement("div");
+    const localTarget = document.createElement("button");
+    localAnchor.appendChild(localTarget);
+    document.body.appendChild(localAnchor);
+    sizeAnchor(localAnchor, 400, 200);
+    sizeTarget(localTarget);
+
+    const rects = localTarget.getClientRects.bind(localTarget);
+    let reads = 0;
+    localTarget.getClientRects = () => {
+      reads++;
+      return rects();
+    };
+
+    const unsub = observeResize(localTarget, () => {});
+    try {
+      harness.flushRaf();
+      expect(reads).toBe(1);
+
+      harness.deliverResize(localTarget, 100, 80);
+      harness.flushRaf();
+      harness.deliverResize(localTarget, 120, 90);
+      harness.flushRaf();
+      expect(reads).toBe(1);
     } finally {
       unsub();
       uninstallHarness();
