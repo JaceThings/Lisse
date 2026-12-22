@@ -360,6 +360,48 @@ describe("border styles", () => {
     expect(group.getAttribute("mask")).toBeNull();
   });
 
+  it("double inner border knocks out only the middle third", () => {
+    const handle = createSvgEffects(anchor);
+    handle.update(opts, {
+      innerBorder: { width: 6, color: "#0000ff", opacity: 1, style: "double" },
+    }, 200, 100);
+
+    const svg = anchor.querySelector("svg")!;
+    const stroke = visibleInnerStroke(svg)!;
+    const maskId = stroke.parentElement!.getAttribute("mask")!.match(/url\(#(.+)\)/)![1];
+    const mask = svg.querySelector(`#${maskId}`)!;
+    const knockout = mask.querySelector('path[stroke="black"]')!;
+    const restore = mask.querySelector('path[stroke="white"]')!;
+    expect(knockout.getAttribute("stroke-width")).toBe("8");
+    expect(restore.getAttribute("stroke-width")).toBe("4");
+    expect(restore.getAttribute("d")).toBe(knockout.getAttribute("d"));
+    expect(restore.getAttribute("d")).toBeTruthy();
+    expect(
+      knockout.compareDocumentPosition(restore) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("double outer border knocks out only the middle third", () => {
+    const handle = createSvgEffects(anchor);
+    handle.update(opts, {
+      outerBorder: { width: 6, color: "#0000ff", opacity: 1, style: "double" },
+    }, 200, 100);
+
+    const svg = anchor.querySelector("svg")!;
+    const stroke = visibleOuterStroke(svg)!;
+    const maskId = stroke.parentElement!.getAttribute("mask")!.match(/url\(#(.+)\)/)![1];
+    const mask = svg.querySelector(`#${maskId}`)!;
+    const knockout = mask.querySelector('path[stroke="black"]')!;
+    const restore = mask.querySelector('path[stroke="white"]')!;
+    expect(knockout.getAttribute("stroke-width")).toBe("8");
+    expect(restore.getAttribute("stroke-width")).toBe("4");
+    expect(restore.getAttribute("d")).toBe(knockout.getAttribute("d"));
+    expect(restore.getAttribute("d")).toBeTruthy();
+    expect(
+      knockout.compareDocumentPosition(restore) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("groove inner border shows overlay with original color and darkens base", () => {
     const handle = createSvgEffects(anchor);
     const effects: EffectsConfig = {

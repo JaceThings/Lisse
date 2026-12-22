@@ -23,7 +23,7 @@ function createKnockoutMask(
   maskId: string,
   defs: Element,
   userSpaceOnUse: boolean,
-): { mask: Element; rect: Element; knockout: Element } {
+): { mask: Element; rect: Element; knockout: Element; restore: Element } {
   const mask = document.createElementNS(SVG_NS, "mask");
   mask.setAttribute("id", maskId);
   if (userSpaceOnUse) mask.setAttribute("maskUnits", "userSpaceOnUse");
@@ -32,10 +32,15 @@ function createKnockoutMask(
   const knockout = document.createElementNS(SVG_NS, "path");
   knockout.setAttribute("fill", "none");
   knockout.setAttribute("stroke", "black");
+  const restore = document.createElementNS(SVG_NS, "path");
+  restore.setAttribute("fill", "none");
+  restore.setAttribute("stroke", "white");
+  restore.setAttribute("stroke-width", "0");
   mask.appendChild(rect);
   mask.appendChild(knockout);
+  mask.appendChild(restore);
   defs.appendChild(mask);
-  return { mask, rect, knockout };
+  return { mask, rect, knockout, restore };
 }
 
 function createStrokeGroup(
@@ -61,6 +66,7 @@ interface BorderElements {
   strokeGroup: SVGGElement;
   dblMaskId: string;
   dblKnockout: Element;
+  dblRestore: Element;
   dblRect: Element;
   strokeMultiplier: number;
   padDblMask?: (pad: number, w: number, h: number) => void;
@@ -149,10 +155,18 @@ function updateBorder(
       if (config.width >= 3) {
         const third = Math.round(config.width / 3);
         els.dblKnockout.setAttribute("d", d);
-        els.dblKnockout.setAttribute("stroke-width", String(third * m));
         els.dblRect.setAttribute("width", String(width));
         els.dblRect.setAttribute("height", String(height));
         if (els.padDblMask) els.padDblMask(config.width, width, height);
+        if (m === 2) {
+          // Only half the one-sided stroke is visible, so the knockout covers
+          // 0..2/3 of that half and the restore paints the first third back.
+          els.dblKnockout.setAttribute("stroke-width", String(third * 4));
+          els.dblRestore.setAttribute("d", d);
+          els.dblRestore.setAttribute("stroke-width", String(third * 2));
+        } else {
+          els.dblKnockout.setAttribute("stroke-width", String(third));
+        }
         els.strokeGroup.setAttribute("mask", `url(#${els.dblMaskId})`);
       }
       break;
@@ -274,16 +288,27 @@ export function createSvgEffects(anchor: HTMLElement, target: HTMLElement = anch
   defs.appendChild(maskEl);
 
   const innerDblMaskId = `sc-dbl-inner-${id}`;
-  const { rect: innerDblRect, knockout: innerDblKnockout } =
-    createKnockoutMask(innerDblMaskId, defs, false);
+  const {
+    rect: innerDblRect,
+    knockout: innerDblKnockout,
+    restore: innerDblRestore,
+  } = createKnockoutMask(innerDblMaskId, defs, false);
 
   const outerDblMaskId = `sc-dbl-outer-${id}`;
-  const { mask: outerDblMask, rect: outerDblRect, knockout: outerDblKnockout } =
-    createKnockoutMask(outerDblMaskId, defs, true);
+  const {
+    mask: outerDblMask,
+    rect: outerDblRect,
+    knockout: outerDblKnockout,
+    restore: outerDblRestore,
+  } = createKnockoutMask(outerDblMaskId, defs, true);
 
   const middleDblMaskId = `sc-dbl-middle-${id}`;
-  const { mask: middleDblMask, rect: middleDblRect, knockout: middleDblKnockout } =
-    createKnockoutMask(middleDblMaskId, defs, true);
+  const {
+    mask: middleDblMask,
+    rect: middleDblRect,
+    knockout: middleDblKnockout,
+    restore: middleDblRestore,
+  } = createKnockoutMask(middleDblMaskId, defs, true);
 
   svg.appendChild(defs);
 
@@ -310,7 +335,7 @@ export function createSvgEffects(anchor: HTMLElement, target: HTMLElement = anch
   const innerBorderEls: BorderElements = {
     strokePath: innerStrokePath, grooveOverlay: innerGrooveOverlay,
     strokeGroup: innerStrokeGroup, dblMaskId: innerDblMaskId,
-    dblKnockout: innerDblKnockout, dblRect: innerDblRect,
+    dblKnockout: innerDblKnockout, dblRestore: innerDblRestore, dblRect: innerDblRect,
     strokeMultiplier: 2,
     defs, gradientEl: null, gradientId: `sc-grad-inner-${id}`,
     overlayGradientEl: null, overlayGradientId: `sc-grad-inner-ov-${id}`,
@@ -318,7 +343,7 @@ export function createSvgEffects(anchor: HTMLElement, target: HTMLElement = anch
   const outerBorderEls: BorderElements = {
     strokePath: outerStrokePath, grooveOverlay: outerGrooveOverlay,
     strokeGroup: outerStrokeGroup, dblMaskId: outerDblMaskId,
-    dblKnockout: outerDblKnockout, dblRect: outerDblRect,
+    dblKnockout: outerDblKnockout, dblRestore: outerDblRestore, dblRect: outerDblRect,
     strokeMultiplier: 2,
     defs, gradientEl: null, gradientId: `sc-grad-outer-${id}`,
     overlayGradientEl: null, overlayGradientId: `sc-grad-outer-ov-${id}`,
@@ -327,7 +352,7 @@ export function createSvgEffects(anchor: HTMLElement, target: HTMLElement = anch
   const middleBorderEls: BorderElements = {
     strokePath: middleStrokePath, grooveOverlay: middleGrooveOverlay,
     strokeGroup: middleStrokeGroup, dblMaskId: middleDblMaskId,
-    dblKnockout: middleDblKnockout, dblRect: middleDblRect,
+    dblKnockout: middleDblKnockout, dblRestore: middleDblRestore, dblRect: middleDblRect,
     strokeMultiplier: 1,
     defs, gradientEl: null, gradientId: `sc-grad-middle-${id}`,
     overlayGradientEl: null, overlayGradientId: `sc-grad-middle-ov-${id}`,
