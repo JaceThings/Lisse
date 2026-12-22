@@ -6,6 +6,10 @@
 // The action has no wrapper option, so react/vue's self-anchor case is absent.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { smoothCorners, type SmoothCornersAction } from "../src/smooth-corners.js";
+import {
+  installHarness,
+  uninstallHarness,
+} from "../../core/__tests__/harness/runtime-harness.ts";
 import type { BorderConfig } from "@lisse/core";
 
 const OUTER: BorderConfig = { width: 3, color: "#ff0000", opacity: 1 };
@@ -76,5 +80,32 @@ describe("effects overlay anchoring", () => {
     while (actions.length > 0) actions.pop()!.destroy();
 
     expect(grid.querySelectorAll("svg")).toHaveLength(0);
+  });
+
+  it("attaches effects once a detached node is inserted", () => {
+    const h = installHarness();
+    try {
+      const node = document.createElement("button");
+      Object.defineProperty(node, "offsetWidth", { value: 200, configurable: true });
+      Object.defineProperty(node, "offsetHeight", { value: 100, configurable: true });
+
+      actions.push(
+        smoothCorners(node, {
+          corners: { radius: 18 },
+          autoEffects: false,
+          effects: { outerBorder: OUTER },
+        }),
+      );
+      expect(grid.querySelector("svg")).toBeNull();
+
+      grid.appendChild(node);
+      h.deliverResize(node);
+      h.flushRaf();
+
+      expect(node.style.clipPath).not.toBe("");
+      expect(grid.querySelectorAll(":scope > svg")).toHaveLength(1);
+    } finally {
+      uninstallHarness();
+    }
   });
 });

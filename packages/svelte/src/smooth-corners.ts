@@ -121,6 +121,8 @@ export function smoothCorners(
   // takes the one-shot pendingSize extraction already measured, falling back to
   // its own read when there is none left to consume.
   function apply(measured?: Measured | MeasuredSize) {
+    const anchored = attachedAnchor !== null;
+    attachEffects();
     const size = measured ?? pendingSize ?? getLayoutSize(node);
     pendingSize = undefined;
     const { width, height } = size;
@@ -130,11 +132,12 @@ export function smoothCorners(
     // threaded from the read pass so it never becomes a write-pass layout read.
     // A size threaded out of extraction carries no offsets on purpose —
     // `offsetLeft`/`offsetTop` are not computed-style reads, so taking them
-    // directly here costs nothing this pass was trying to save.
-    const placed = measured && "offsetLeft" in measured ? measured : undefined;
-    const anchored = attachedAnchor !== null;
-    const offsetX = anchored ? (placed?.offsetLeft ?? node.offsetLeft) : 0;
-    const offsetY = anchored ? (placed?.offsetTop ?? node.offsetTop) : 0;
+    // directly here costs nothing this pass was trying to save. A handle
+    // created by attachEffects just now positions its anchor for the first
+    // time, so a flush measured before that has stale offsets.
+    const placed = anchored && measured && "offsetLeft" in measured ? measured : undefined;
+    const offsetX = attachedAnchor !== null ? (placed?.offsetLeft ?? node.offsetLeft) : 0;
+    const offsetY = attachedAnchor !== null ? (placed?.offsetTop ?? node.offsetTop) : 0;
 
     const key = currentSyncKey;
     if (
@@ -174,8 +177,6 @@ export function smoothCorners(
         setAutoExtraction(currentAutoEffects);
         lastSyncKey = null;
       }
-
-      attachEffects();
 
       apply();
     },
