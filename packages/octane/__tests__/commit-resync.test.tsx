@@ -89,3 +89,50 @@ describe("commit-time re-clip (no resize observer involved)", () => {
     expect(parseFloat(el.style.borderTopWidth)).toBe(0);
   });
 });
+
+describe("fallback border-radius sync", () => {
+  it("clears the fallback radius when the consumer drops its own", () => {
+    const corners = { radius: 16, smoothing: 0.6 };
+    function Tester(props: { own: boolean }): unknown {
+      return (
+        <SmoothCorners
+          as="div"
+          autoEffects={false}
+          corners={corners}
+          style={props.own ? { borderRadius: 4 } : undefined}
+        />
+      );
+    }
+
+    act(() => root.render(<Tester own />));
+    const el = container.querySelector<HTMLElement>("[data-slot='smooth-corners']")!;
+    expect(el.style.borderRadius).toBe("4px");
+
+    stubLayout(el, 200, 80);
+    act(() => root.render(<Tester own={false} />));
+    expect(el.style.borderRadius).toBe("");
+  });
+
+  it("clears the fallback radius a replaced style string brings back", () => {
+    function Tester(props: { color: string }): unknown {
+      return (
+        <SmoothCorners
+          as="div"
+          autoEffects={false}
+          corners={{ radius: 16 }}
+          style={`width:200px;height:80px;color:${props.color}`}
+        >
+          x
+        </SmoothCorners>
+      );
+    }
+
+    act(() => root.render(<Tester color="red" />));
+    const el = container.querySelector<HTMLElement>("[data-slot='smooth-corners']")!;
+    expect(el.style.borderRadius).toBe("");
+
+    act(() => root.render(<Tester color="blue" />));
+    expect(el.style.color).toBe("blue");
+    expect(el.style.borderRadius).toBe("");
+  });
+});

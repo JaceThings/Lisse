@@ -52,9 +52,9 @@ interface State {
   // supplied their own border-radius). CSS intersects border-radius with the
   // clip-path, and the rounded rect is a strict subset of the squircle, so the
   // fallback must be cleared once the clip-path lands or it cancels smoothing
-  // on the element's own background. Restored on teardown for remount safety.
-  fallbackBorderRadius: string | undefined;
-  clearedFallbackRadius: boolean;
+  // on the element's own background. SSR border-radius fallback cleared from
+  // the element, put back on teardown.
+  clearedRadius: string | undefined;
 }
 
 interface Latest {
@@ -115,9 +115,10 @@ function runSync(s: State, latest: Latest, measured?: Measured | MeasuredSize): 
   // The clip-path is now the silhouette; drop the SSR border-radius fallback so
   // it stops intersecting (and squaring off) the squircle. Only clears the
   // fallback the wrapper wrote — a user-supplied border-radius leaves this unset.
-  if (s.fallbackBorderRadius !== undefined && !s.clearedFallbackRadius) {
-    s.el.style.borderRadius = "";
-    s.clearedFallbackRadius = true;
+  const fallback = latest.fallbackBorderRadius;
+  if (fallback !== s.clearedRadius) {
+    if (fallback !== undefined) s.el.style.borderRadius = "";
+    s.clearedRadius = fallback;
   }
 
   if (s.effectsHandle) {
@@ -244,7 +245,7 @@ export function useSmoothCorners(
     skipShadow: skipShadowHandleKey,
     onExtractedShadow,
     fallbackBorderRadius,
-    key: `${optionsKey}|${effectsKey}|${skipShadowHandleKey ? 1 : 0}`,
+    key: `${optionsKey}|${effectsKey}|${skipShadowHandleKey ? 1 : 0}|${fallbackBorderRadius}`,
   };
 
   // Per-mount state. SVG handles are created lazily on first sync that
@@ -287,8 +288,7 @@ export function useSmoothCorners(
       lastSyncKey: null,
       lastOffsetX: 0,
       lastOffsetY: 0,
-      fallbackBorderRadius: latestRef.current.fallbackBorderRadius,
-      clearedFallbackRadius: false,
+      clearedRadius: undefined,
     };
     stateRef.current = s;
 
@@ -316,9 +316,7 @@ export function useSmoothCorners(
       // Restore the SSR fallback we cleared, so an SSR→unmount→remount cycle
       // that reuses this element still shows rounded corners pre-clip-path.
       if (restore) {
-        if (s.clearedFallbackRadius && s.fallbackBorderRadius !== undefined) {
-          el.style.borderRadius = s.fallbackBorderRadius;
-        }
+        if (s.clearedRadius !== undefined) el.style.borderRadius = s.clearedRadius;
 
         el.style.clipPath = savedClipPath;
         el.removeAttribute("data-slot");

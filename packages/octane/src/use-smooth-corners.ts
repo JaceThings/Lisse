@@ -46,8 +46,8 @@ interface State {
   lastSyncKey: string | null;
   lastOffsetX: number;
   lastOffsetY: number;
-  fallbackBorderRadius: string | undefined;
-  clearedFallbackRadius: boolean;
+  // SSR border-radius fallback cleared from the element, put back on teardown.
+  clearedRadius: string | undefined;
 }
 
 interface Latest {
@@ -95,9 +95,10 @@ function runSync(s: State, latest: Latest, measured?: Measured | MeasuredSize): 
 
   s.el.style.clipPath = generateClipPath(width, height, latest.options);
   s.el.setAttribute("data-state", "ready");
-  if (s.fallbackBorderRadius !== undefined && !s.clearedFallbackRadius) {
-    s.el.style.borderRadius = "";
-    s.clearedFallbackRadius = true;
+  const fallback = latest.fallbackBorderRadius;
+  if (fallback !== s.clearedRadius) {
+    if (fallback !== undefined) s.el.style.borderRadius = "";
+    s.clearedRadius = fallback;
   }
 
   if (s.effectsHandle) {
@@ -180,7 +181,7 @@ export function useSmoothCorners(
     skipShadow: skipShadowHandleKey,
     onExtractedShadow,
     fallbackBorderRadius,
-    key: `${optionsKey}|${effectsKey}|${skipShadowHandleKey ? 1 : 0}`,
+    key: `${optionsKey}|${effectsKey}|${skipShadowHandleKey ? 1 : 0}|${fallbackBorderRadius}`,
   };
 
   function extract(s: State, latest: Latest) {
@@ -227,8 +228,7 @@ export function useSmoothCorners(
         lastSyncKey: null,
         lastOffsetX: 0,
         lastOffsetY: 0,
-        fallbackBorderRadius: latestRef.current.fallbackBorderRadius,
-        clearedFallbackRadius: false,
+        clearedRadius: undefined,
       };
       stateRef.current = s;
 
@@ -252,9 +252,7 @@ export function useSmoothCorners(
         stateRef.current = null;
 
         if (restore) {
-          if (s.clearedFallbackRadius && s.fallbackBorderRadius !== undefined) {
-            el.style.borderRadius = s.fallbackBorderRadius;
-          }
+          if (s.clearedRadius !== undefined) el.style.borderRadius = s.clearedRadius;
           el.style.clipPath = savedClipPath;
           el.removeAttribute("data-slot");
           el.removeAttribute("data-state");
@@ -281,6 +279,7 @@ export function useSmoothCorners(
         if (s.extracted) {
           extract(s, latestRef.current);
         }
+        s.clearedRadius = undefined;
         s.lastSyncKey = null;
       }
       runSync(s, latestRef.current);
