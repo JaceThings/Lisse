@@ -451,6 +451,37 @@ describe("observeResize", () => {
     expect(cb).toHaveBeenCalledOnce();
     expect(gcs).toHaveBeenCalledTimes(1);
   });
+
+  it("a throwing callback does not stop the rest of the flush", () => {
+    const el1 = document.createElement("div");
+    const el2 = document.createElement("div");
+    const error = new Error("callback failed");
+    const cb2 = vi.fn();
+    const queued: Array<() => void> = [];
+    vi.stubGlobal("queueMicrotask", (cb: () => void) => {
+      queued.push(cb);
+    });
+
+    try {
+      observeResize(el1, () => {
+        throw error;
+      });
+      observeResize(el2, cb2);
+
+      flushRaf();
+      expect(cb2).toHaveBeenCalledOnce();
+      expect(queued).toHaveLength(1);
+      let thrown: unknown;
+      try {
+        queued[0]();
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown).toBe(error);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("observeAnchor", () => {

@@ -95,7 +95,15 @@ function flush() {
       // triggered by the first sync's layout) and could otherwise disconnect
       // the shared observer mid-flush.
       if (cbs) {
-        for (const cb of [...cbs]) cb(size);
+        for (const cb of [...cbs]) {
+          // One consumer's error must not leave every later element unsynced;
+          // it still surfaces as an uncaught error.
+          try {
+            cb(size);
+          } catch (error) {
+            queueMicrotask(() => { throw error; });
+          }
+        }
       }
     }
   } finally {
