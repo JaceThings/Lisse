@@ -32,22 +32,8 @@ interface RefObject<T> {
 /** Use the synchronous client effect without warning during SSR. */
 export const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
-function syncEffects(
-  options: SmoothCornerOptions,
-  merged: EffectsConfig,
-  effectsHandle: ReturnType<typeof createSvgEffects>,
-  shadowHandle: ReturnType<typeof createDropShadow> | undefined,
-  width: number,
-  height: number,
-  offset: OverlayOffset,
-): void {
-  effectsHandle.update(options, merged, width, height, offset);
-  shadowHandle?.update(options, merged.shadow ?? DEFAULT_SHADOW, width, height, offset);
-}
-
 interface State {
   el: HTMLElement;
-  savedClipPath: string;
   extracted: ReturnType<typeof extractAndStripEffects> | undefined;
   effectsHandle: ReturnType<typeof createSvgEffects> | undefined;
   shadowHandle: ReturnType<typeof createDropShadow> | undefined;
@@ -64,22 +50,21 @@ interface State {
   clearedFallbackRadius: boolean;
 }
 
-interface SyncRefs {
-  optionsRef: RefObject<SmoothCornerOptions>;
-  effectsPropRef: RefObject<EffectsConfig | undefined>;
-  wrapperRefRef: RefObject<RefObject<HTMLElement | null> | undefined>;
-  skipShadowHandleRef: RefObject<boolean>;
-  onExtractedShadowRef: RefObject<
-    ((shadow: ShadowConfig | ShadowConfig[] | undefined) => void) | undefined
-  >;
-  syncKeyRef: RefObject<string>;
-  fallbackBorderRadiusRef: RefObject<string | undefined>;
+interface Latest {
+  options: SmoothCornerOptions;
+  effects: EffectsConfig | undefined;
+  wrapperRef: RefObject<HTMLElement | null> | undefined;
+  skipShadow: boolean;
+  onExtractedShadow: UseEffectsOptions["onExtractedShadow"];
+  fallbackBorderRadius: string | undefined;
+  /** Serialized options, effects and shadow opt-out. */
+  key: string;
 }
 
-function runSync(s: State, refs: SyncRefs, measured?: Measured | MeasuredSize): void {
-  const merged = mergeEffects(s.extracted, refs.effectsPropRef.current);
+function runSync(s: State, latest: Latest, measured?: Measured | MeasuredSize): void {
+  const merged = mergeEffects(s.extracted, latest.effects);
   if (hasEffects(merged)) {
-    ensureHandles(s, merged, refs.wrapperRefRef.current, refs.skipShadowHandleRef.current);
+    ensureHandles(s, merged, latest);
   }
 
   const pending = s.pendingSize;
@@ -92,7 +77,7 @@ function runSync(s: State, refs: SyncRefs, measured?: Measured | MeasuredSize): 
   const offsetX = anchored ? (placed?.offsetLeft ?? s.el.offsetLeft) : 0;
   const offsetY = anchored ? (placed?.offsetTop ?? s.el.offsetTop) : 0;
 
-  const key = refs.syncKeyRef.current;
+  const key = latest.key;
   if (
     width === s.lastWidth &&
     height === s.lastHeight &&
@@ -108,7 +93,7 @@ function runSync(s: State, refs: SyncRefs, measured?: Measured | MeasuredSize): 
   s.lastOffsetX = offsetX;
   s.lastOffsetY = offsetY;
 
-  s.el.style.clipPath = generateClipPath(width, height, refs.optionsRef.current);
+  s.el.style.clipPath = generateClipPath(width, height, latest.options);
   s.el.setAttribute("data-state", "ready");
   if (s.fallbackBorderRadius !== undefined && !s.clearedFallbackRadius) {
     s.el.style.borderRadius = "";
@@ -116,26 +101,21 @@ function runSync(s: State, refs: SyncRefs, measured?: Measured | MeasuredSize): 
   }
 
   if (s.effectsHandle) {
-    syncEffects(
-      refs.optionsRef.current,
-      merged,
-      s.effectsHandle,
-      s.shadowHandle,
+    const offset: OverlayOffset = { x: offsetX, y: offsetY };
+    s.effectsHandle.update(latest.options, merged, width, height, offset);
+    s.shadowHandle?.update(
+      latest.options,
+      merged.shadow ?? DEFAULT_SHADOW,
       width,
       height,
-      { x: offsetX, y: offsetY },
+      offset,
     );
   }
 }
 
-function ensureHandles(
-  s: State,
-  merged: EffectsConfig,
-  wrapperRef: RefObject<HTMLElement | null> | undefined,
-  skipShadowHandle: boolean,
-): void {
+function ensureHandles(s: State, merged: EffectsConfig, latest: Latest): void {
   if (!s.anchor) {
-    const supplied = wrapperRef?.current;
+    const supplied = latest.wrapperRef?.current;
     const wrapper = supplied && supplied !== s.el ? supplied : null;
     const anchor = wrapper ?? s.el.parentElement;
     if (!anchor) return;
@@ -146,7 +126,7 @@ function ensureHandles(
   if (!s.effectsHandle) {
     s.effectsHandle = createSvgEffects(s.anchor, s.el);
   }
-  if (!s.shadowHandle && merged.shadow && !skipShadowHandle) {
+  if (!s.shadowHandle && merged.shadow && !latest.skipShadow) {
     s.shadowHandle = createDropShadow(s.anchor, s.el);
   }
 }
@@ -187,44 +167,27 @@ export function useSmoothCorners(
   const { wrapperRef, effects, autoEffects, skipShadowHandle, onExtractedShadow, fallbackBorderRadius } =
     effectsOptions ?? {};
 
-  const optionsRef = useRef(options, subSlot(slot, "options"));
-  optionsRef.current = options;
-
-  const effectsPropRef = useRef(effects, subSlot(slot, "effects"));
-  effectsPropRef.current = effects;
-
-  const wrapperRefRef = useRef(wrapperRef, subSlot(slot, "wrapper"));
-  wrapperRefRef.current = wrapperRef;
-
-  const skipShadowHandleRef = useRef(skipShadowHandle ?? false, subSlot(slot, "skip-shadow"));
-  skipShadowHandleRef.current = skipShadowHandle ?? false;
-
-  const onExtractedShadowRef = useRef(onExtractedShadow, subSlot(slot, "shadow-callback"));
-  onExtractedShadowRef.current = onExtractedShadow;
-
-  const fallbackBorderRadiusRef = useRef(fallbackBorderRadius, subSlot(slot, "fallback-radius"));
-  fallbackBorderRadiusRef.current = fallbackBorderRadius;
-
   const optionsKey = JSON.stringify(options);
   const effectsKey = JSON.stringify(effects ?? null);
   const autoEffectsKey = autoEffects ?? true;
   const skipShadowHandleKey = skipShadowHandle ?? false;
 
-  const syncKeyRef = useRef("", subSlot(slot, "sync-key"));
-  syncKeyRef.current = `${optionsKey}|${effectsKey}|${skipShadowHandleKey ? 1 : 0}`;
+  const latestRef = useRef<Latest>(null!, subSlot(slot, "latest"));
+  latestRef.current = {
+    options,
+    effects,
+    wrapperRef,
+    skipShadow: skipShadowHandleKey,
+    onExtractedShadow,
+    fallbackBorderRadius,
+    key: `${optionsKey}|${effectsKey}|${skipShadowHandleKey ? 1 : 0}`,
+  };
 
-  const refsRef = useRef<SyncRefs>(
-    {
-      optionsRef,
-      effectsPropRef,
-      wrapperRefRef,
-      skipShadowHandleRef,
-      onExtractedShadowRef,
-      syncKeyRef,
-      fallbackBorderRadiusRef,
-    },
-    subSlot(slot, "refs"),
-  );
+  function extract(s: State, latest: Latest) {
+    s.extracted = extractAndStripEffects(s.el);
+    s.pendingSize = s.extracted.size;
+    latest.onExtractedShadow?.(s.extracted.effects.shadow);
+  }
 
   const stateRef = useRef<State | null>(null, subSlot(slot, "state"));
   // Tears down the attached element; the flag restores its styles. A node the
@@ -252,7 +215,6 @@ export function useSmoothCorners(
       const initialExtracted = autoEffectsKey ? extractAndStripEffects(el) : undefined;
       const s: State = {
         el,
-        savedClipPath,
         extracted: initialExtracted,
         effectsHandle: undefined,
         shadowHandle: undefined,
@@ -265,18 +227,18 @@ export function useSmoothCorners(
         lastSyncKey: null,
         lastOffsetX: 0,
         lastOffsetY: 0,
-        fallbackBorderRadius: fallbackBorderRadiusRef.current,
+        fallbackBorderRadius: latestRef.current.fallbackBorderRadius,
         clearedFallbackRadius: false,
       };
       stateRef.current = s;
 
-      const initialMerged = mergeEffects(s.extracted, effectsPropRef.current);
+      const initialMerged = mergeEffects(s.extracted, latestRef.current.effects);
       if (hasEffects(initialMerged)) {
-        ensureHandles(s, initialMerged, wrapperRefRef.current, skipShadowHandleRef.current);
+        ensureHandles(s, initialMerged, latestRef.current);
       }
 
-      onExtractedShadowRef.current?.(s.extracted?.effects.shadow);
-      const unobserve = observeResize(el, (size) => runSync(s, refsRef.current, size));
+      latestRef.current.onExtractedShadow?.(s.extracted?.effects.shadow);
+      const unobserve = observeResize(el, (size) => runSync(s, latestRef.current, size));
 
       detachRef.current = (restore: boolean) => {
         detachRef.current = undefined;
@@ -285,7 +247,7 @@ export function useSmoothCorners(
         s.effectsHandle?.destroy();
         s.shadowHandle?.destroy();
         if (restore && s.extracted) restoreStyles(el, s.extracted.savedStyles);
-        onExtractedShadowRef.current?.(undefined);
+        latestRef.current.onExtractedShadow?.(undefined);
         if (s.didAcquire && s.anchor) releasePosition(s.anchor);
         stateRef.current = null;
 
@@ -317,13 +279,11 @@ export function useSmoothCorners(
         // Only `style` strings replace the declaration wholesale and clear the
         // clip-path; re-extract before syncing so the border stays stripped.
         if (s.extracted) {
-          s.extracted = extractAndStripEffects(s.el);
-          s.pendingSize = s.extracted.size;
-          onExtractedShadowRef.current?.(s.extracted.effects.shadow);
+          extract(s, latestRef.current);
         }
         s.lastSyncKey = null;
       }
-      runSync(s, refsRef.current);
+      runSync(s, latestRef.current);
     },
     undefined,
     subSlot(slot, "commit-sync"),
@@ -337,10 +297,8 @@ export function useSmoothCorners(
         if (!s.shadowHandle) return;
         s.shadowHandle.destroy();
         s.shadowHandle = undefined;
-        s.lastSyncKey = null;
-      } else {
-        s.lastSyncKey = null;
       }
+      s.lastSyncKey = null;
     },
     [skipShadowHandleKey],
     subSlot(slot, "shadow-toggle"),
@@ -352,17 +310,16 @@ export function useSmoothCorners(
       if (!s) return;
       const hadExtraction = s.extracted !== undefined;
       if (autoEffectsKey && !hadExtraction) {
-        s.extracted = extractAndStripEffects(s.el);
-        s.pendingSize = s.extracted.size;
+        extract(s, latestRef.current);
       } else if (!autoEffectsKey && hadExtraction) {
         restoreStyles(s.el, s.extracted!.savedStyles);
         s.extracted = undefined;
+        latestRef.current.onExtractedShadow?.(undefined);
       } else {
         return;
       }
-      onExtractedShadowRef.current?.(s.extracted?.effects.shadow);
       s.lastSyncKey = null;
-      runSync(s, refsRef.current);
+      runSync(s, latestRef.current);
     },
     [autoEffectsKey],
     subSlot(slot, "auto-effects"),
