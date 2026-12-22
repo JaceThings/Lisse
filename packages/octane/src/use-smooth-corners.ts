@@ -313,6 +313,16 @@ export function useSmoothCorners(
     () => {
       const s = stateRef.current;
       if (!s) return;
+      if (s.lastWidth > 0 && s.el.style.clipPath === "") {
+        // Only `style` strings replace the declaration wholesale and clear the
+        // clip-path; re-extract before syncing so the border stays stripped.
+        if (s.extracted) {
+          s.extracted = extractAndStripEffects(s.el);
+          s.pendingSize = s.extracted.size;
+          onExtractedShadowRef.current?.(s.extracted.effects.shadow);
+        }
+        s.lastSyncKey = null;
+      }
       runSync(s, refsRef.current);
     },
     undefined,
