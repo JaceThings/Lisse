@@ -21,6 +21,7 @@ function mergeProps(parent: AnyProps, child: AnyProps): AnyProps {
   for (const key of Object.keys(child)) {
     const childValue = child[key];
     const parentValue = merged[key];
+    if (childValue == null && /^on[A-Z]/.test(key)) continue;
 
     if (/^on[A-Z]/.test(key) && typeof childValue === "function") {
       if (typeof parentValue === "function") {
