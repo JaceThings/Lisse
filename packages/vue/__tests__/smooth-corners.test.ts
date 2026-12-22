@@ -129,6 +129,51 @@ describe("<SmoothCorners /> Vue - asChild", () => {
     unmount();
   });
 
+  it("runs every child listener even after preventDefault when there is no parent listener", () => {
+    const prevent = vi.fn((e: Event) => {
+      e.preventDefault();
+    });
+    const second = vi.fn();
+    const unmount = mount(() =>
+      h(
+        SmoothCorners,
+        { asChild: true, autoEffects: false, corners: { radius: 8 } },
+        () => h("button", { onClick: [prevent, second], type: "button" }, "click"),
+      ),
+    );
+    const button = container.querySelector<HTMLButtonElement>("button");
+    button!.click();
+    expect(prevent).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("skips the parent when one of several child listeners prevents default", () => {
+    const parentClick = vi.fn();
+    const prevent = vi.fn((e: Event) => {
+      e.preventDefault();
+    });
+    const second = vi.fn();
+    const unmount = mount(() =>
+      h(
+        SmoothCorners,
+        {
+          asChild: true,
+          autoEffects: false,
+          corners: { radius: 8 },
+          onClick: parentClick,
+        },
+        () => h("button", { onClick: [prevent, second], type: "button" }, "click"),
+      ),
+    );
+    const button = container.querySelector<HTMLButtonElement>("button");
+    button!.click();
+    expect(prevent).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(parentClick).not.toHaveBeenCalled();
+    unmount();
+  });
+
   it("wraps the cloned child in a wrapper div when effects are present", () => {
     const unmount = mount(() =>
       h(

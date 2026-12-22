@@ -25,22 +25,25 @@ function isElementVNode(vnode: VNode): boolean {
 
 type AnyFn = (...args: unknown[]) => unknown;
 
-// cloneVNode's mergeProps concatenates duplicate `on*` listeners into
-// `[childHandler, parentHandler]` in that order, so a two-element array
-// identifies the pair by shape. Collapse it into one handler where the
-// parent is skipped if the child called preventDefault (React Slot contract).
-function gateListeners(props: Record<string, unknown>): void {
-  for (const key of Object.keys(props)) {
+// cloneVNode's mergeProps concatenates duplicate `on*` listeners into arrays
+// (child first, then parent). Gate only the parent's listeners on
+// preventDefault, leaving every one of the child's own listeners to run
+// (React Slot contract).
+function gateListeners(
+  props: Record<string, unknown>,
+  child: Record<string, unknown>,
+  parent: Record<string, unknown>,
+): void {
+  for (const key of Object.keys(parent)) {
     if (!/^on[A-Z]/.test(key)) continue;
-    const value = props[key];
-    if (!Array.isArray(value) || value.length !== 2) continue;
-    const [childFn, parentFn] = value as [AnyFn, AnyFn];
-    props[key] = (...args: unknown[]) => {
-      childFn(...args);
-      const evt = args[0] as { defaultPrevented?: boolean } | undefined;
-      if (evt && evt.defaultPrevented) return;
-      parentFn(...args);
-    };
+    if (!child[key] || !parent[key] || child[key] === parent[key]) continue;
+    props[key] = [
+      ...[child[key]].flat(),
+      ...[parent[key]].flat().map((fn) => (...args: unknown[]) => {
+        const evt = args[0] as { defaultPrevented?: boolean } | undefined;
+        if (!evt?.defaultPrevented) (fn as AnyFn)(...args);
+      }),
+    ];
   }
 }
 
@@ -69,7 +72,13 @@ export const Slot: FunctionalComponent<Record<string, unknown>, Record<string, n
     );
   }
   const cloned = cloneVNode(elements[0], attrs);
-  if (cloned.props) gateListeners(cloned.props as Record<string, unknown>);
+  if (cloned.props) {
+    gateListeners(
+      cloned.props as Record<string, unknown>,
+      (elements[0].props ?? {}) as Record<string, unknown>,
+      attrs as Record<string, unknown>,
+    );
+  }
   return cloned;
 };
 
