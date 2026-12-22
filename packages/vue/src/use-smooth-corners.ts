@@ -307,8 +307,8 @@ export function useSmoothCorners(
   // string style's clip-path) come back authored. Reclaim them.
   function reclaimStyles() {
     const el = attachedEl;
-    if (!el || !appliedClip) return;
-    const wiped = el.style.clipPath === "";
+    if (!el) return;
+    const wiped = appliedClip !== "" && el.style.clipPath === "";
     const rewritten = !!stripped && STRIPPED.some((p, i) => el.style[p] !== stripped![i]);
     if (!wiped && !rewritten) return;
     if (extractedResult) {

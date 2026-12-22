@@ -231,6 +231,33 @@ describe("Vue adapter — inline style rewrites", () => {
     expect(el.style.paddingTop).toBe("24px");
   });
 
+  it("strips the border when autoEffects turns on", async () => {
+    const auto = ref(false);
+    mount(() =>
+      h(SmoothCorners, {
+        as: "div",
+        autoEffects: auto.value,
+        corners: { radius: 16 },
+        innerShadow: { offsetX: 0, offsetY: 2, blur: 4, spread: 0, color: "#000", opacity: 1 },
+        style: {
+          ...sized,
+          border: "2px solid rgb(255, 0, 0)",
+          padding: "5px",
+        },
+      }),
+    );
+    const el = getInner();
+    stubLayout(el, 100, 50);
+    h_.deliverResize(el, 100, 50);
+    h_.flushRaf();
+
+    auto.value = true;
+    await nextTick();
+
+    expect(parseFloat(el.style.borderTopWidth)).toBe(0);
+    expect(el.style.paddingTop).toBe("7px");
+  });
+
   it("keeps the clip-path when a string style is rewritten", async () => {
     const color = ref("red");
     const Plain = defineComponent({
