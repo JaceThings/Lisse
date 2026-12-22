@@ -409,6 +409,21 @@ describe("<Slot /> - preventDefault gating", () => {
     expect(child).toHaveBeenCalledTimes(1);
     expect(parent).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps the parent handler when the child's is undefined", () => {
+    const parent = vi.fn();
+    act(() => {
+      root.render(
+        <Slot onClick={parent}>
+          <button type="button" onClick={undefined}>
+            x
+          </button>
+        </Slot>,
+      );
+    });
+    container.querySelector("button")?.click();
+    expect(parent).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("<Slot /> - native ref-array composition", () => {
