@@ -227,10 +227,22 @@ export function useSmoothCorners(
   );
 
   const stateRef = useRef<State | null>(null, subSlot(slot, "state"));
+  // Tears down the attached element; the flag restores its styles. A node the
+  // framework has thrown away needs no restoring; one still in the document does.
+  const detachRef = useRef<((restore: boolean) => void) | undefined>(
+    undefined,
+    subSlot(slot, "detach"),
+  );
 
+  // A commit can put a new node behind the same ref — `as` changes tag, a
+  // wrapper appears, or a conditionally rendered element mounts later — so
+  // this runs every commit and re-attaches whenever the ref's element changed.
   useIsoLayoutEffect(
     () => {
       const el = ref.current;
+      const old = stateRef.current?.el ?? null;
+      if (el === old) return;
+      if (old) detachRef.current?.(old.isConnected);
       if (!el) return;
 
       const savedClipPath = el.style.clipPath;
@@ -266,26 +278,35 @@ export function useSmoothCorners(
       onExtractedShadowRef.current?.(s.extracted?.effects.shadow);
       const unobserve = observeResize(el, (size) => runSync(s, refsRef.current, size));
 
-      return () => {
+      detachRef.current = (restore: boolean) => {
+        detachRef.current = undefined;
         unobserve();
         s.unobserveAnchor?.();
         s.effectsHandle?.destroy();
         s.shadowHandle?.destroy();
-        if (s.extracted) restoreStyles(el, s.extracted.savedStyles);
+        if (restore && s.extracted) restoreStyles(el, s.extracted.savedStyles);
         onExtractedShadowRef.current?.(undefined);
         if (s.didAcquire && s.anchor) releasePosition(s.anchor);
         stateRef.current = null;
 
-        if (s.clearedFallbackRadius && s.fallbackBorderRadius !== undefined) {
-          el.style.borderRadius = s.fallbackBorderRadius;
+        if (restore) {
+          if (s.clearedFallbackRadius && s.fallbackBorderRadius !== undefined) {
+            el.style.borderRadius = s.fallbackBorderRadius;
+          }
+          el.style.clipPath = savedClipPath;
+          el.removeAttribute("data-slot");
+          el.removeAttribute("data-state");
         }
-        el.style.clipPath = savedClipPath;
-        el.removeAttribute("data-slot");
-        el.removeAttribute("data-state");
       };
     },
-    [ref],
+    undefined,
     subSlot(slot, "mount"),
+  );
+
+  useIsoLayoutEffect(
+    () => () => detachRef.current?.(true),
+    [],
+    subSlot(slot, "unmount"),
   );
 
   useIsoLayoutEffect(
