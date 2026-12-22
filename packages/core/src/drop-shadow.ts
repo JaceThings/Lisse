@@ -1,18 +1,11 @@
 import type { SmoothCornerOptions, ShadowConfig } from "./types.js";
-import type { OverlayOffset } from "./svg-shared.js";
-import { SVG_NS, attr, nextUid, hexToRgb, adjustOptions, createPathCache, createOverlayPlacer } from "./svg-shared.js";
+import type { OverlayOffset, PathCache } from "./svg-shared.js";
+import { attr, nextUid, hexToRgb, adjustOptions, createPathCache, createOverlay, padBounds, show, svgEl } from "./svg-shared.js";
 import { acquireIsolation, releaseIsolation } from "./position-ref-count.js";
 
 export interface DropShadowHandle {
   update(options: SmoothCornerOptions, shadow: ShadowConfig | ShadowConfig[], width: number, height: number, offset?: OverlayOffset): void;
   destroy(): void;
-}
-
-interface ShadowEntry {
-  filterId: string;
-  filterEl: SVGFilterElement;
-  feBlur: SVGFEGaussianBlurElement;
-  pathEl: SVGPathElement;
 }
 
 /**
@@ -25,47 +18,60 @@ function computeFilterPad(blur: number, spread: number): number {
   return Math.ceil(3 * blur + Math.abs(spread) + 1);
 }
 
-/**
- * Write a tightly-fitted filter region in user-space (px) coordinates.
- * Pairs with `filterUnits="userSpaceOnUse"` — default objectBoundingBox
- * units force percentage regions, which Safari rounds in ways that
- * amplify a WebKit SVG-filter rasterisation bias. Chromium-identical.
- */
-function setFilterRegionUserSpace(
-  filterEl: SVGFilterElement,
-  shadowWidth: number,
-  shadowHeight: number,
-  pad: number,
-): void {
-  attr(filterEl, "x", -pad);
-  attr(filterEl, "y", -pad);
-  attr(filterEl, "width", shadowWidth + 2 * pad);
-  attr(filterEl, "height", shadowHeight + 2 * pad);
-}
-
-function createShadowEntry(defs: Element, svg: Element): ShadowEntry {
+function createShadowEntry(defs: Element, svg: Element) {
   const filterId = `sc-shadow-${nextUid()}`;
+  const filterEl = svgEl(defs, "filter", {
+    id: filterId,
+    filterUnits: "userSpaceOnUse",
+    // Without explicit sRGB some UAs pick linearRGB and the blur tint drifts.
+    "color-interpolation-filters": "sRGB",
+  });
+  const feBlur = svgEl(filterEl, "feGaussianBlur", { stdDeviation: 0 });
+  const pathEl = svgEl(svg, "path");
 
-  const filterEl = document.createElementNS(SVG_NS, "filter") as SVGFilterElement;
-  filterEl.setAttribute("id", filterId);
-  filterEl.setAttribute("filterUnits", "userSpaceOnUse");
-  // Without explicit sRGB some UAs pick linearRGB and the blur tint drifts.
-  filterEl.setAttribute("color-interpolation-filters", "sRGB");
+  return {
+    update(s: ShadowConfig, options: SmoothCornerOptions, width: number, height: number, getPath: PathCache): boolean {
+      if (s.opacity <= 0) {
+        show(pathEl, false);
+        return false;
+      }
 
-  const feBlur = document.createElementNS(SVG_NS, "feGaussianBlur") as SVGFEGaussianBlurElement;
-  feBlur.setAttribute("stdDeviation", "0");
-  filterEl.appendChild(feBlur);
-  defs.appendChild(filterEl);
+      const spread = s.spread;
+      const shadowWidth = width + spread * 2;
+      const shadowHeight = height + spread * 2;
 
-  const pathEl = document.createElementNS(SVG_NS, "path") as SVGPathElement;
-  svg.appendChild(pathEl);
+      if (shadowWidth <= 0 || shadowHeight <= 0) {
+        show(pathEl, false);
+        return false;
+      }
 
-  return { filterId, filterEl, feBlur, pathEl };
-}
+      show(pathEl, true);
 
-function removeShadowEntry(entry: ShadowEntry): void {
-  entry.filterEl.remove();
-  entry.pathEl.remove();
+      const colour = hexToRgb(s.color);
+
+      const adjusted = adjustOptions(options, spread);
+      attr(pathEl, "d", getPath(shadowWidth, shadowHeight, adjusted, spread));
+      attr(pathEl, "transform", `translate(${s.offsetX - spread},${s.offsetY - spread})`);
+      attr(pathEl, "fill", colour);
+      attr(pathEl, "fill-opacity", s.opacity);
+
+      if (s.blur > 0) {
+        const pad = computeFilterPad(s.blur, spread);
+        // Write a tightly-fitted filter region in user-space (px) coordinates.
+        // Pairs with `filterUnits="userSpaceOnUse"` — default objectBoundingBox
+        // units force percentage regions, which Safari rounds in ways that
+        // amplify a WebKit SVG-filter rasterisation bias. Chromium-identical.
+        padBounds(filterEl, pad, shadowWidth, shadowHeight);
+        attr(feBlur, "stdDeviation", s.blur);
+      }
+      attr(pathEl, "filter", s.blur > 0 ? `url(#${filterId})` : undefined);
+      return true;
+    },
+    remove() {
+      filterEl.remove();
+      pathEl.remove();
+    },
+  };
 }
 
 /**
@@ -78,23 +84,13 @@ function removeShadowEntry(entry: ShadowEntry): void {
 export function createDropShadow(anchor: HTMLElement, target: HTMLElement = anchor): DropShadowHandle {
   acquireIsolation(anchor);
 
-  const svg = document.createElementNS(SVG_NS, "svg") as SVGSVGElement;
-  svg.style.cssText = "position:absolute;left:0;top:0;overflow:visible;pointer-events:none;z-index:-1";
-  // Without these an SVG falls back to its 300×150 intrinsic size, overflowing
-  // narrow anchors (~110px mobile toggle pills) and forcing horizontal scroll.
-  svg.setAttribute("width", "0");
-  svg.setAttribute("height", "0");
-  svg.setAttribute("aria-hidden", "true");
-
-  const defs = document.createElementNS(SVG_NS, "defs");
-  svg.appendChild(defs);
-
+  const overlay = createOverlay(anchor, target, -1);
+  const { svg, defs } = overlay;
   anchor.appendChild(svg);
 
-  const pool: ShadowEntry[] = [];
+  const pool: ReturnType<typeof createShadowEntry>[] = [];
 
   const getPath = createPathCache();
-  const overlay = createOverlayPlacer(anchor, target, svg);
 
   return {
     update(options, shadow, width, height, offset) {
@@ -109,49 +105,14 @@ export function createDropShadow(anchor: HTMLElement, target: HTMLElement = anch
       overlay.place(width, height, offset);
 
       while (pool.length < arr.length) pool.push(createShadowEntry(defs, svg));
-      while (pool.length > arr.length) removeShadowEntry(pool.pop()!);
+      while (pool.length > arr.length) pool.pop()!.remove();
 
       getPath.setOptions(options);
 
       // First entry = topmost = rendered last in SVG.
       let anyVisible = false;
       for (let i = 0; i < arr.length; i++) {
-        const s = arr[i];
-        const entry = pool[arr.length - 1 - i];
-
-        if (s.opacity <= 0) {
-          entry.pathEl.style.display = "none";
-          continue;
-        }
-
-        const spread = s.spread;
-        const shadowWidth = width + spread * 2;
-        const shadowHeight = height + spread * 2;
-
-        if (shadowWidth <= 0 || shadowHeight <= 0) {
-          entry.pathEl.style.display = "none";
-          continue;
-        }
-
-        anyVisible = true;
-        entry.pathEl.style.display = "";
-
-        const colour = hexToRgb(s.color);
-
-        const adjusted = adjustOptions(options, spread);
-        attr(entry.pathEl, "d", getPath(shadowWidth, shadowHeight, adjusted, spread));
-        attr(entry.pathEl, "transform", `translate(${s.offsetX - spread},${s.offsetY - spread})`);
-        attr(entry.pathEl, "fill", colour);
-        attr(entry.pathEl, "fill-opacity", s.opacity);
-
-        if (s.blur > 0) {
-          const pad = computeFilterPad(s.blur, spread);
-          setFilterRegionUserSpace(entry.filterEl, shadowWidth, shadowHeight, pad);
-          attr(entry.feBlur, "stdDeviation", s.blur);
-          attr(entry.pathEl, "filter", `url(#${entry.filterId})`);
-        } else {
-          entry.pathEl.removeAttribute("filter");
-        }
+        if (pool[arr.length - 1 - i].update(arr[i], options, width, height, getPath)) anyVisible = true;
       }
 
       overlay.show(anyVisible);

@@ -1,18 +1,11 @@
 import type { SmoothCornerOptions, EffectsConfig, BorderConfig, ShadowConfig, GradientConfig } from "./types.js";
-import type { OverlayOffset } from "./svg-shared.js";
+import type { OverlayOffset, PathCache } from "./svg-shared.js";
 import { buildPath } from "./generate-path.js";
-import { SVG_NS, attr, nextUid, hexToRgb, darkenHex, adjustOptions, isGradient, createGradientDef, updateGradientDef, darkenGradient, createPathCache, createOverlayPlacer } from "./svg-shared.js";
+import { attr, svgEl, nextUid, hexToRgb, darkenHex, adjustOptions, isGradient, createGradientDef, updateGradientDef, darkenGradient, createPathCache, createOverlay, padBounds, show } from "./svg-shared.js";
 
 export interface SvgEffectsHandle {
   update(options: SmoothCornerOptions, effects: EffectsConfig, width: number, height: number, offset?: OverlayOffset): void;
   destroy(): void;
-}
-
-function padBounds(el: Element, pad: number, w: number, h: number): void {
-  attr(el, "x", -pad);
-  attr(el, "y", -pad);
-  attr(el, "width", w + pad * 2);
-  attr(el, "height", h + pad * 2);
 }
 
 function padMaskAndRect(mask: Element, rect: Element, pad: number, w: number, h: number): void {
@@ -20,236 +13,183 @@ function padMaskAndRect(mask: Element, rect: Element, pad: number, w: number, h:
   padBounds(rect, pad, w, h);
 }
 
-function createKnockoutMask(
-  maskId: string,
+type UpdateBorder = (config: BorderConfig | undefined, d: string, width: number, height: number) => void;
+
+function createBorder(
+  kind: "inner" | "outer" | "middle",
+  id: number,
   defs: Element,
-  userSpaceOnUse: boolean,
-): { mask: Element; rect: Element; knockout: Element; restore: Element } {
-  const mask = document.createElementNS(SVG_NS, "mask");
-  mask.setAttribute("id", maskId);
-  if (userSpaceOnUse) mask.setAttribute("maskUnits", "userSpaceOnUse");
-  const rect = document.createElementNS(SVG_NS, "rect");
-  rect.setAttribute("fill", "white");
-  const knockout = document.createElementNS(SVG_NS, "path");
-  knockout.setAttribute("fill", "none");
-  knockout.setAttribute("stroke", "black");
-  const restore = document.createElementNS(SVG_NS, "path");
-  restore.setAttribute("fill", "none");
-  restore.setAttribute("stroke", "white");
-  restore.setAttribute("stroke-width", "0");
-  mask.appendChild(rect);
-  mask.appendChild(knockout);
-  mask.appendChild(restore);
-  defs.appendChild(mask);
-  return { mask, rect, knockout, restore };
-}
+  svg: Element,
+  clip?: Record<string, string>,
+): UpdateBorder {
+  const maskId = `sc-dbl-${kind}-${id}`;
+  const mask = svgEl(defs, "mask", kind === "inner" ? { id: maskId } : { id: maskId, maskUnits: "userSpaceOnUse" });
+  const rect = svgEl(mask, "rect", { fill: "white" });
+  const knockout = svgEl(mask, "path", { fill: "none", stroke: "black" });
+  const restore = svgEl(mask, "path", { fill: "none", stroke: "white", "stroke-width": 0 });
 
-function createStrokeGroup(
-  clipOrMask?: { attr: "clip-path" | "mask"; value: string },
-): { group: SVGGElement; strokePath: SVGPathElement; grooveOverlay: SVGPathElement } {
-  const group = document.createElementNS(SVG_NS, "g") as SVGGElement;
-  const strokePath = document.createElementNS(SVG_NS, "path") as SVGPathElement;
-  strokePath.setAttribute("fill", "none");
-  if (clipOrMask) strokePath.setAttribute(clipOrMask.attr, clipOrMask.value);
-  strokePath.style.display = "none";
-  group.appendChild(strokePath);
-  const grooveOverlay = document.createElementNS(SVG_NS, "path") as SVGPathElement;
-  grooveOverlay.setAttribute("fill", "none");
-  if (clipOrMask) grooveOverlay.setAttribute(clipOrMask.attr, clipOrMask.value);
-  grooveOverlay.style.display = "none";
-  group.appendChild(grooveOverlay);
-  return { group, strokePath, grooveOverlay };
-}
+  const group = svgEl(svg, "g");
+  const strokePath = svgEl(group, "path", { fill: "none", ...clip });
+  show(strokePath, false);
+  const grooveOverlay = svgEl(group, "path", { fill: "none", ...clip });
+  show(grooveOverlay, false);
 
-interface BorderElements {
-  strokePath: SVGPathElement;
-  grooveOverlay: SVGPathElement;
-  strokeGroup: SVGGElement;
-  dblMaskId: string;
-  dblKnockout: Element;
-  dblRestore: Element;
-  dblRect: Element;
-  strokeMultiplier: number;
-  padDblMask?: (pad: number, w: number, h: number) => void;
-  defs: Element;
-  /** Main-stroke gradient def (null when stroke is a solid color). */
-  gradientEl: Element | null;
-  gradientId: string;
-  /** Groove/ridge overlay-stroke gradient def. */
-  overlayGradientEl: Element | null;
-  overlayGradientId: string;
-}
-
-function removeGradient(els: BorderElements, which: "main" | "overlay"): void {
-  const key = which === "main" ? "gradientEl" : "overlayGradientEl";
-  els[key]?.remove();
-  els[key] = null;
-}
-
-/** Return a hex string or `url(#id)` reference for the configured stroke. */
-function resolveStroke(
-  color: string | GradientConfig,
-  els: BorderElements,
-  which: "main" | "overlay",
-): string {
-  if (!isGradient(color)) {
-    removeGradient(els, which);
-    return color;
-  }
-  const elKey = which === "main" ? "gradientEl" : "overlayGradientEl";
-  const id = which === "main" ? els.gradientId : els.overlayGradientId;
-  if (els[elKey]) {
-    updateGradientDef(els[elKey], color);
-  } else {
-    els[elKey] = createGradientDef(els.defs, color, id);
-  }
-  return `url(#${id})`;
-}
-
-function updateBorder(
-  config: BorderConfig | undefined,
-  d: string, width: number, height: number,
-  els: BorderElements,
-): void {
-  if (!config || config.width <= 0 || config.opacity <= 0) {
-    els.strokePath.style.display = "none";
-    els.strokeGroup.removeAttribute("mask");
-    els.grooveOverlay.style.display = "none";
-    removeGradient(els, "main");
-    removeGradient(els, "overlay");
-    return;
-  }
-
-  const m = els.strokeMultiplier;
-  const style = config.style ?? "solid";
-  const twoTone = style === "groove" || style === "ridge";
-  const isDouble = style === "double" && config.width >= 3;
-  // groove and ridge are the same two-tone stroke with light/dark swapped:
-  // groove darkens the main stroke and keeps the overlay at the base color;
-  // ridge keeps the main stroke and darkens the overlay.
-  const dark = twoTone
-    ? isGradient(config.color) ? darkenGradient(config.color) : darkenHex(config.color)
-    : "";
-  const mainStroke = resolveStroke(style === "groove" ? dark : config.color, els, "main");
-
-  let dasharray: string | undefined;
-  let lineCap = "butt";
-  if (style === "dashed") {
-    const dashLen = Math.max(0, config.dash ?? config.width * 3);
-    const gapLen = Math.max(0, config.gap ?? config.width * 2);
-    dasharray = `${dashLen} ${gapLen}`;
-    lineCap = config.lineCap || "butt";
-  } else if (style === "dotted") {
-    const dotDash = Math.max(0, config.dash ?? 0);
-    const dotGap = Math.max(0, config.gap ?? config.width * 2);
-    dasharray = `${dotDash} ${dotGap}`;
-    lineCap = config.lineCap ?? "round";
-  }
-
-  els.strokePath.style.display = "";
-  attr(els.strokePath, "d", d);
-  attr(els.strokePath, "stroke", mainStroke);
-  attr(els.strokePath, "stroke-width", config.width * m);
-  attr(els.strokePath, "stroke-opacity", config.opacity);
-  if (dasharray !== undefined) {
-    attr(els.strokePath, "stroke-dasharray", dasharray);
-  } else {
-    els.strokePath.removeAttribute("stroke-dasharray");
-  }
-  attr(els.strokePath, "stroke-linecap", lineCap);
-
-  if (isDouble) {
-    const third = Math.round(config.width / 3);
-    attr(els.dblKnockout, "d", d);
-    if (els.padDblMask) {
-      els.padDblMask(config.width, width, height);
-    } else {
-      attr(els.dblRect, "width", width);
-      attr(els.dblRect, "height", height);
+  const m = kind === "middle" ? 1 : 2;
+  const gradientIds = [`sc-grad-${kind}-${id}`, `sc-grad-${kind}-ov-${id}`];
+  const gradients: (Element | null)[] = [null, null];
+  const clear = (slot: 0 | 1) => {
+    gradients[slot]?.remove();
+    gradients[slot] = null;
+  };
+  const paint = (color: string | GradientConfig, slot: 0 | 1): string => {
+    if (!isGradient(color)) {
+      clear(slot);
+      return color;
     }
-    if (m === 2) {
-      // Only half the one-sided stroke is visible, so the knockout covers
-      // 0..2/3 of that half and the restore paints the first third back.
-      attr(els.dblKnockout, "stroke-width", third * 4);
-      attr(els.dblRestore, "d", d);
-      attr(els.dblRestore, "stroke-width", third * 2);
-    } else {
-      attr(els.dblKnockout, "stroke-width", third);
-      attr(els.dblRestore, "stroke-width", 0);
+    let el = gradients[slot];
+    if (el) updateGradientDef(el, color);
+    else gradients[slot] = el = createGradientDef(defs, color, gradientIds[slot]);
+    return `url(#${gradientIds[slot]})`;
+  };
+
+  return (config, d, width, height) => {
+    if (!config || config.width <= 0 || config.opacity <= 0) {
+      show(strokePath, false);
+      group.removeAttribute("mask");
+      show(grooveOverlay, false);
+      clear(0);
+      clear(1);
+      return;
     }
-    attr(els.strokeGroup, "mask", `url(#${els.dblMaskId})`);
-  } else {
-    els.strokeGroup.removeAttribute("mask");
-  }
 
-  if (twoTone) {
-    const overlayStroke = resolveStroke(
-      style === "groove" ? config.color : dark, els, "overlay",
-    );
-    els.grooveOverlay.style.display = "";
-    attr(els.grooveOverlay, "d", d);
-    attr(els.grooveOverlay, "stroke", overlayStroke);
-    attr(els.grooveOverlay, "stroke-width", config.width * m / 2);
-    attr(els.grooveOverlay, "stroke-opacity", config.opacity);
-  } else {
-    els.grooveOverlay.style.display = "none";
-    removeGradient(els, "overlay");
-  }
+    const style = config.style ?? "solid";
+    const twoTone = style === "groove" || style === "ridge";
+    const isDouble = style === "double" && config.width >= 3;
+    // groove and ridge are the same two-tone stroke with light/dark swapped:
+    // groove darkens the main stroke and keeps the overlay at the base color;
+    // ridge keeps the main stroke and darkens the overlay.
+    const dark = twoTone
+      ? isGradient(config.color) ? darkenGradient(config.color) : darkenHex(config.color)
+      : "";
+    const mainStroke = paint(style === "groove" ? dark : config.color, 0);
+
+    let dasharray: string | undefined;
+    let lineCap = "butt";
+    if (style === "dashed") {
+      const dashLen = Math.max(0, config.dash ?? config.width * 3);
+      const gapLen = Math.max(0, config.gap ?? config.width * 2);
+      dasharray = `${dashLen} ${gapLen}`;
+      lineCap = config.lineCap || "butt";
+    } else if (style === "dotted") {
+      const dotDash = Math.max(0, config.dash ?? 0);
+      const dotGap = Math.max(0, config.gap ?? config.width * 2);
+      dasharray = `${dotDash} ${dotGap}`;
+      lineCap = config.lineCap ?? "round";
+    }
+
+    show(strokePath, true);
+    attr(strokePath, "d", d);
+    attr(strokePath, "stroke", mainStroke);
+    attr(strokePath, "stroke-width", config.width * m);
+    attr(strokePath, "stroke-opacity", config.opacity);
+    attr(strokePath, "stroke-dasharray", dasharray);
+    attr(strokePath, "stroke-linecap", lineCap);
+
+    if (isDouble) {
+      const third = Math.round(config.width / 3);
+      attr(knockout, "d", d);
+      if (kind === "inner") {
+        attr(rect, "width", width);
+        attr(rect, "height", height);
+      } else {
+        padBounds(mask, config.width, width, height);
+        padBounds(rect, config.width, width, height);
+      }
+      if (m === 2) {
+        // Only half the one-sided stroke is visible, so the knockout covers
+        // 0..2/3 of that half and the restore paints the first third back.
+        attr(knockout, "stroke-width", third * 4);
+        attr(restore, "d", d);
+        attr(restore, "stroke-width", third * 2);
+      } else {
+        attr(knockout, "stroke-width", third);
+        attr(restore, "stroke-width", 0);
+      }
+    }
+    attr(group, "mask", isDouble ? `url(#${maskId})` : undefined);
+
+    if (twoTone) {
+      const overlayStroke = paint(style === "groove" ? config.color : dark, 1);
+      show(grooveOverlay, true);
+      attr(grooveOverlay, "d", d);
+      attr(grooveOverlay, "stroke", overlayStroke);
+      attr(grooveOverlay, "stroke-width", config.width * m / 2);
+      attr(grooveOverlay, "stroke-opacity", config.opacity);
+    } else {
+      show(grooveOverlay, false);
+      clear(1);
+    }
+  };
 }
 
-interface InnerShadowEntry {
-  maskId: string;
-  mask: Element;
-  maskRect: Element;
-  maskCutout: Element;
-  filterId: string;
-  filter: Element;
-  feBlur: Element;
-  blurGroup: Element;
-  rect: SVGRectElement;
-}
-
-function createInnerShadowEntry(defs: Element, clipGroup: Element): InnerShadowEntry {
+function createInnerShadow(defs: Element, clipGroup: Element) {
   const uid = nextUid();
   const maskId = `sc-ishadow-mask-${uid}`;
-  const mask = document.createElementNS(SVG_NS, "mask");
-  mask.setAttribute("id", maskId);
-  mask.setAttribute("maskUnits", "userSpaceOnUse");
-  const maskRect = document.createElementNS(SVG_NS, "rect");
-  maskRect.setAttribute("fill", "white");
-  const maskCutout = document.createElementNS(SVG_NS, "path");
-  maskCutout.setAttribute("fill", "black");
-  mask.appendChild(maskRect);
-  mask.appendChild(maskCutout);
-  defs.appendChild(mask);
+  const mask = svgEl(defs, "mask", { id: maskId, maskUnits: "userSpaceOnUse" });
+  const maskRect = svgEl(mask, "rect", { fill: "white" });
+  const maskCutout = svgEl(mask, "path", { fill: "black" });
 
   const filterId = `sc-ishadow-blur-${uid}`;
-  const filter = document.createElementNS(SVG_NS, "filter");
-  filter.setAttribute("id", filterId);
-  filter.setAttribute("x", "-200%");
-  filter.setAttribute("y", "-200%");
-  filter.setAttribute("width", "500%");
-  filter.setAttribute("height", "500%");
-  filter.setAttribute("color-interpolation-filters", "sRGB");
-  const feBlur = document.createElementNS(SVG_NS, "feGaussianBlur");
-  feBlur.setAttribute("stdDeviation", "0");
-  filter.appendChild(feBlur);
-  defs.appendChild(filter);
+  const filter = svgEl(defs, "filter", {
+    id: filterId,
+    x: "-200%",
+    y: "-200%",
+    width: "500%",
+    height: "500%",
+    "color-interpolation-filters": "sRGB",
+  });
+  const feBlur = svgEl(filter, "feGaussianBlur", { stdDeviation: 0 });
 
-  const blurGroup = document.createElementNS(SVG_NS, "g");
-  const rect = document.createElementNS(SVG_NS, "rect") as SVGRectElement;
-  rect.setAttribute("mask", `url(#${maskId})`);
-  rect.style.display = "none";
-  blurGroup.appendChild(rect);
-  clipGroup.appendChild(blurGroup);
+  const blurGroup = svgEl(clipGroup, "g");
+  const rect = svgEl(blurGroup, "rect", { mask: `url(#${maskId})` });
+  show(rect, false);
 
-  return { maskId, mask, maskRect, maskCutout, filterId, filter, feBlur, blurGroup, rect };
-}
+  return {
+    update(is: ShadowConfig, options: SmoothCornerOptions, width: number, height: number, getPath: PathCache): void {
+      if (is.opacity <= 0) {
+        show(rect, false);
+        return;
+      }
 
-function removeInnerShadowEntry(entry: InnerShadowEntry): void {
-  entry.mask.remove();
-  entry.filter.remove();
-  entry.blurGroup.remove();
+      show(rect, true);
+
+      const spread = is.spread;
+      const pad = Math.max(is.blur * 3, 20) + Math.max(Math.abs(is.offsetX), Math.abs(is.offsetY)) + Math.abs(spread);
+
+      // Mask: white rect (visible) + black squircle cutout (hole).
+      padMaskAndRect(mask, maskRect, pad, width, height);
+
+      const cutW = width - spread * 2;
+      const cutH = height - spread * 2;
+      const cutOpts = spread !== 0 ? adjustOptions(options, -spread) : options;
+      attr(maskCutout, "d",
+        cutW > 0 && cutH > 0 ? getPath(cutW, cutH, cutOpts, -spread) : "");
+      attr(maskCutout, "transform",
+        `translate(${is.offsetX + spread},${is.offsetY + spread})`);
+
+      if (is.blur > 0) attr(feBlur, "stdDeviation", is.blur);
+      attr(blurGroup, "filter", is.blur > 0 ? `url(#${filterId})` : undefined);
+
+      padBounds(rect, pad, width, height);
+      attr(rect, "fill", hexToRgb(is.color));
+      attr(rect, "fill-opacity", is.opacity);
+    },
+    remove() {
+      mask.remove();
+      filter.remove();
+      blurGroup.remove();
+    },
+  };
 }
 
 /**
@@ -264,113 +204,27 @@ export function createSvgEffects(anchor: HTMLElement, target: HTMLElement = anch
   const clipId = `sc-clip-${id}`;
   const maskId = `sc-mask-${id}`;
 
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.style.position = "absolute";
-  svg.style.left = "0px";
-  svg.style.top = "0px";
-  svg.style.pointerEvents = "none";
-  svg.style.overflow = "visible";
-  svg.style.zIndex = "1";
-  svg.setAttribute("aria-hidden", "true");
-  // Without these an SVG falls back to its 300×150 intrinsic size and overflows
-  // the anchor until the first update() lands.
-  svg.setAttribute("width", "0");
-  svg.setAttribute("height", "0");
+  const overlay = createOverlay(anchor, target, 1);
+  const { svg, defs } = overlay;
 
-  const defs = document.createElementNS(SVG_NS, "defs");
-
-  const clipPathEl = document.createElementNS(SVG_NS, "clipPath");
-  clipPathEl.setAttribute("id", clipId);
-  const clipShape = document.createElementNS(SVG_NS, "path");
-  clipPathEl.appendChild(clipShape);
-  defs.appendChild(clipPathEl);
+  const clipPathEl = svgEl(defs, "clipPath", { id: clipId });
+  const clipShape = svgEl(clipPathEl, "path");
 
   // Outer-border mask: white rect minus black shape = outer region.
-  const maskEl = document.createElementNS(SVG_NS, "mask");
-  maskEl.setAttribute("id", maskId);
-  maskEl.setAttribute("maskUnits", "userSpaceOnUse");
-  const maskRect = document.createElementNS(SVG_NS, "rect");
-  maskRect.setAttribute("fill", "white");
-  const maskShape = document.createElementNS(SVG_NS, "path");
-  maskShape.setAttribute("fill", "black");
-  maskEl.appendChild(maskRect);
-  maskEl.appendChild(maskShape);
-  defs.appendChild(maskEl);
+  const maskEl = svgEl(defs, "mask", { id: maskId, maskUnits: "userSpaceOnUse" });
+  const maskRect = svgEl(maskEl, "rect", { fill: "white" });
+  const maskShape = svgEl(maskEl, "path", { fill: "black" });
 
-  const innerDblMaskId = `sc-dbl-inner-${id}`;
-  const {
-    rect: innerDblRect,
-    knockout: innerDblKnockout,
-    restore: innerDblRestore,
-  } = createKnockoutMask(innerDblMaskId, defs, false);
+  const isShadowClip = svgEl(svg, "g", { "clip-path": `url(#${clipId})` });
 
-  const outerDblMaskId = `sc-dbl-outer-${id}`;
-  const {
-    mask: outerDblMask,
-    rect: outerDblRect,
-    knockout: outerDblKnockout,
-    restore: outerDblRestore,
-  } = createKnockoutMask(outerDblMaskId, defs, true);
-
-  const middleDblMaskId = `sc-dbl-middle-${id}`;
-  const {
-    mask: middleDblMask,
-    rect: middleDblRect,
-    knockout: middleDblKnockout,
-    restore: middleDblRestore,
-  } = createKnockoutMask(middleDblMaskId, defs, true);
-
-  svg.appendChild(defs);
-
-  const isShadowClip = document.createElementNS(SVG_NS, "g");
-  isShadowClip.setAttribute("clip-path", `url(#${clipId})`);
-  svg.appendChild(isShadowClip);
-
-  const innerShadowPool: InnerShadowEntry[] = [];
-
-  const { group: innerStrokeGroup, strokePath: innerStrokePath, grooveOverlay: innerGrooveOverlay } =
-    createStrokeGroup({ attr: "clip-path", value: `url(#${clipId})` });
-  svg.appendChild(innerStrokeGroup);
-
-  const { group: outerStrokeGroup, strokePath: outerStrokePath, grooveOverlay: outerGrooveOverlay } =
-    createStrokeGroup({ attr: "mask", value: `url(#${maskId})` });
-  svg.appendChild(outerStrokeGroup);
-
-  const { group: middleStrokeGroup, strokePath: middleStrokePath, grooveOverlay: middleGrooveOverlay } =
-    createStrokeGroup();
-  svg.appendChild(middleStrokeGroup);
+  const updateInner = createBorder("inner", id, defs, svg, { "clip-path": `url(#${clipId})` });
+  const updateOuter = createBorder("outer", id, defs, svg, { mask: `url(#${maskId})` });
+  const updateMiddle = createBorder("middle", id, defs, svg);
 
   anchor.appendChild(svg);
 
-  const innerBorderEls: BorderElements = {
-    strokePath: innerStrokePath, grooveOverlay: innerGrooveOverlay,
-    strokeGroup: innerStrokeGroup, dblMaskId: innerDblMaskId,
-    dblKnockout: innerDblKnockout, dblRestore: innerDblRestore, dblRect: innerDblRect,
-    strokeMultiplier: 2,
-    defs, gradientEl: null, gradientId: `sc-grad-inner-${id}`,
-    overlayGradientEl: null, overlayGradientId: `sc-grad-inner-ov-${id}`,
-  };
-  const outerBorderEls: BorderElements = {
-    strokePath: outerStrokePath, grooveOverlay: outerGrooveOverlay,
-    strokeGroup: outerStrokeGroup, dblMaskId: outerDblMaskId,
-    dblKnockout: outerDblKnockout, dblRestore: outerDblRestore, dblRect: outerDblRect,
-    strokeMultiplier: 2,
-    defs, gradientEl: null, gradientId: `sc-grad-outer-${id}`,
-    overlayGradientEl: null, overlayGradientId: `sc-grad-outer-ov-${id}`,
-    padDblMask: (pad, w, h) => padMaskAndRect(outerDblMask, outerDblRect, pad, w, h),
-  };
-  const middleBorderEls: BorderElements = {
-    strokePath: middleStrokePath, grooveOverlay: middleGrooveOverlay,
-    strokeGroup: middleStrokeGroup, dblMaskId: middleDblMaskId,
-    dblKnockout: middleDblKnockout, dblRestore: middleDblRestore, dblRect: middleDblRect,
-    strokeMultiplier: 1,
-    defs, gradientEl: null, gradientId: `sc-grad-middle-${id}`,
-    overlayGradientEl: null, overlayGradientId: `sc-grad-middle-ov-${id}`,
-    padDblMask: (pad, w, h) => padMaskAndRect(middleDblMask, middleDblRect, pad, w, h),
-  };
-
+  const innerShadowPool: ReturnType<typeof createInnerShadow>[] = [];
   const getPath = createPathCache();
-  const overlay = createOverlayPlacer(anchor, target, svg);
 
   return {
     update(options, effects, width, height, offset) {
@@ -398,55 +252,22 @@ export function createSvgEffects(anchor: HTMLElement, target: HTMLElement = anch
         attr(maskRect, "height", height);
       }
 
-      updateBorder(effects.innerBorder, strokeD, width, height, innerBorderEls);
-      updateBorder(ob, strokeD, width, height, outerBorderEls);
-      updateBorder(effects.middleBorder, strokeD, width, height, middleBorderEls);
+      updateInner(effects.innerBorder, strokeD, width, height);
+      updateOuter(ob, strokeD, width, height);
+      updateMiddle(effects.middleBorder, strokeD, width, height);
 
       const rawIs = effects.innerShadow;
       const isArr: ShadowConfig[] = rawIs == null ? [] : Array.isArray(rawIs) ? rawIs : [rawIs];
 
       while (innerShadowPool.length < isArr.length) {
-        innerShadowPool.push(createInnerShadowEntry(defs, isShadowClip));
+        innerShadowPool.push(createInnerShadow(defs, isShadowClip));
       }
       while (innerShadowPool.length > isArr.length) {
-        removeInnerShadowEntry(innerShadowPool.pop()!);
+        innerShadowPool.pop()!.remove();
       }
 
       for (let i = 0; i < isArr.length; i++) {
-        const is = isArr[i];
-        const entry = innerShadowPool[i];
-
-        if (is.opacity <= 0) {
-          entry.rect.style.display = "none";
-          continue;
-        }
-
-        entry.rect.style.display = "";
-
-        const spread = is.spread;
-        const pad = Math.max(is.blur * 3, 20) + Math.max(Math.abs(is.offsetX), Math.abs(is.offsetY)) + Math.abs(spread);
-
-        // Mask: white rect (visible) + black squircle cutout (hole).
-        padMaskAndRect(entry.mask, entry.maskRect, pad, width, height);
-
-        const cutW = width - spread * 2;
-        const cutH = height - spread * 2;
-        const cutOpts = spread !== 0 ? adjustOptions(options, -spread) : options;
-        attr(entry.maskCutout, "d",
-          cutW > 0 && cutH > 0 ? getPath(cutW, cutH, cutOpts, -spread) : "");
-        attr(entry.maskCutout, "transform",
-          `translate(${is.offsetX + spread},${is.offsetY + spread})`);
-
-        if (is.blur > 0) {
-          attr(entry.feBlur, "stdDeviation", is.blur);
-          attr(entry.blurGroup, "filter", `url(#${entry.filterId})`);
-        } else {
-          entry.blurGroup.removeAttribute("filter");
-        }
-
-        padBounds(entry.rect, pad, width, height);
-        attr(entry.rect, "fill", hexToRgb(is.color));
-        attr(entry.rect, "fill-opacity", is.opacity);
+        innerShadowPool[i].update(isArr[i], options, width, height, getPath);
       }
     },
     destroy() {

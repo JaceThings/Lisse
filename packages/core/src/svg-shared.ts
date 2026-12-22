@@ -8,9 +8,36 @@ export const SVG_NS = "http://www.w3.org/2000/svg";
  * A resize tick rewrites ~40 attributes per element and nearly all are
  * unchanged; Chromium still pays for every write. Skip no-op writes.
  */
-export function attr(el: Element, name: string, value: string | number): void {
+export function attr(el: Element, name: string, value?: string | number): void {
+  if (value === undefined) {
+    el.removeAttribute(name);
+    return;
+  }
   const next = String(value);
   if (el.getAttribute(name) !== next) el.setAttribute(name, next);
+}
+
+export function attrs(el: Element, record: Record<string, string | number>): void {
+  for (const name in record) attr(el, name, record[name]);
+}
+
+export function svgEl<K extends keyof SVGElementTagNameMap>(
+  parent: Element | undefined,
+  tag: K,
+  attributes: Record<string, string | number> = {},
+): SVGElementTagNameMap[K] {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const name in attributes) el.setAttribute(name, String(attributes[name]));
+  parent?.appendChild(el);
+  return el;
+}
+
+export function padBounds(el: Element, pad: number, w: number, h: number): void {
+  attrs(el, { x: -pad, y: -pad, width: w + pad * 2, height: h + pad * 2 });
+}
+
+export function show(el: ElementCSSInlineStyle, visible: boolean): void {
+  el.style.display = visible ? "" : "none";
 }
 
 /** Shared counter for unique SVG element IDs across svg-effects and drop-shadow. */
@@ -80,7 +107,14 @@ function measureByRects(anchor: HTMLElement, target: HTMLElement): OverlayOffset
  * While `target` has no box the overlay hides, and it is re-placed when the
  * target gets a box again.
  */
-export function createOverlayPlacer(anchor: HTMLElement, target: HTMLElement, svg: SVGElement) {
+export function createOverlay(anchor: HTMLElement, target: HTMLElement, zIndex: number) {
+  // Without these an SVG falls back to its 300×150 intrinsic size, overflowing
+  // the anchor until the first update() lands (forcing horizontal scroll on
+  // narrow anchors such as ~110px mobile toggle pills).
+  const svg = svgEl(undefined, "svg", { "aria-hidden": "true", width: 0, height: 0 });
+  svg.style.cssText = `position:absolute;left:0;top:0;overflow:visible;pointer-events:none;z-index:${zIndex}`;
+  const defs = svgEl(svg, "defs");
+
   let offsetParentIsAnchor: boolean | undefined;
   let visible = true;
 
@@ -107,7 +141,7 @@ export function createOverlayPlacer(anchor: HTMLElement, target: HTMLElement, sv
   }
 
   function syncDisplay(): void {
-    svg.style.display = visible && !hiddenTargets.has(target) ? "" : "none";
+    show(svg, visible && !hiddenTargets.has(target));
   }
 
   const sync = (offset: OverlayOffset) => {
@@ -123,6 +157,8 @@ export function createOverlayPlacer(anchor: HTMLElement, target: HTMLElement, sv
   syncDisplay();
 
   return {
+    svg,
+    defs,
     place(width: number, height: number, offset?: OverlayOffset): void {
       attr(svg, "width", width);
       attr(svg, "height", height);
@@ -139,21 +175,24 @@ export function createOverlayPlacer(anchor: HTMLElement, target: HTMLElement, sv
   };
 }
 
-/** Expand 3-char hex (`"#f00"` → `"#ff0000"`); 6-char passes through. */
-function expandHex(hex: string): string {
-  const h = hex.replace("#", "");
-  if (h.length === 3) return "#" + h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
-  return "#" + h;
-}
-
 /** Non-hex colors (oklch, lab, color()…) are already valid CSS and pass through. */
 const HEX = /^#?[0-9a-f]{3}(?:[0-9a-f]{3})?$/i;
 
+function channels(hex: string): number[] | undefined {
+  if (!HEX.test(hex)) return undefined;
+  const h = hex.replace("#", "");
+  const s = h.length === 3 ? h[0] + h[0] + h[1] + h[1] + h[2] + h[2] : h;
+  return [
+    parseInt(s.substring(0, 2), 16),
+    parseInt(s.substring(2, 4), 16),
+    parseInt(s.substring(4, 6), 16),
+  ];
+}
+
 /** Convert a hex color (3 or 6 digit) to an `rgb(...)` CSS string. */
 export function hexToRgb(hex: string): string {
-  if (!HEX.test(hex)) return hex;
-  const h = expandHex(hex).replace("#", "");
-  return `rgb(${parseInt(h.substring(0, 2), 16)},${parseInt(h.substring(2, 4), 16)},${parseInt(h.substring(4, 6), 16)})`;
+  const c = channels(hex);
+  return c ? `rgb(${c})` : hex;
 }
 
 /** A ShadowConfig with all values zeroed — no visible shadow. */
@@ -250,11 +289,8 @@ export function adjustOptions(options: SmoothCornerOptions, spread: number): Smo
  */
 export function cornerOptionsToBorderRadius(options: SmoothCornerOptions): string {
   if ("radius" in options) return `${options.radius}px`;
-  const radiusOf = (v: CornerConfig | number | undefined): number => {
-    if (v === undefined) return 0;
-    if (typeof v === "number") return v;
-    return v.radius;
-  };
+  const radiusOf = (v: CornerConfig | number | undefined): number =>
+    typeof v === "object" ? v.radius : v ?? 0;
   const tl = radiusOf(options.topLeft);
   const tr = radiusOf(options.topRight);
   const br = radiusOf(options.bottomRight);
@@ -267,16 +303,10 @@ export function cornerOptionsToBorderRadius(options: SmoothCornerOptions): strin
  * Pure black maps to #4c4c4c so the darkened edge stays visible.
  */
 export function darkenHex(hex: string): string {
-  if (!HEX.test(hex)) return `color-mix(in oklab, ${hex}, black 33%)`;
-  const h = expandHex(hex).replace("#", "");
-  const r = parseInt(h.substring(0, 2), 16);
-  const g = parseInt(h.substring(2, 4), 16);
-  const b = parseInt(h.substring(4, 6), 16);
-  if (r === 0 && g === 0 && b === 0) return "#4c4c4c";
-  const dr = Math.round(r * 2 / 3);
-  const dg = Math.round(g * 2 / 3);
-  const db = Math.round(b * 2 / 3);
-  return "#" + ((1 << 24) | (dr << 16) | (dg << 8) | db).toString(16).slice(1);
+  const c = channels(hex);
+  if (!c) return `color-mix(in oklab, ${hex}, black 33%)`;
+  if (!c.some(Boolean)) return "#4c4c4c";
+  return "#" + c.map((v) => Math.round(v * 2 / 3).toString(16).padStart(2, "0")).join("");
 }
 
 /** True when the border color is a GradientConfig object, not a hex string. */
@@ -304,29 +334,18 @@ function applyStops(gradientEl: Element, stops: GradientStop[]): void {
   }
   for (let i = 0; i < stops.length; i++) {
     const s = stops[i];
-    let stop = gradientEl.children[i];
-    if (!stop) {
-      stop = document.createElementNS(SVG_NS, "stop");
-      gradientEl.appendChild(stop);
-    }
+    const stop = gradientEl.children[i] ?? svgEl(gradientEl, "stop");
     attr(stop, "offset", s.offset);
     attr(stop, "stop-color", s.color);
-    if (s.opacity !== undefined && s.opacity !== 1) {
-      attr(stop, "stop-opacity", s.opacity);
-    } else {
-      stop.removeAttribute("stop-opacity");
-    }
+    attr(stop, "stop-opacity", s.opacity !== undefined && s.opacity !== 1 ? s.opacity : undefined);
   }
 }
 
 /** Create a `<linearGradient>` / `<radialGradient>` def appended to `<defs>`. */
 export function createGradientDef(defs: Element, config: GradientConfig, id: string): Element {
   const tag = config.type === "linear" ? "linearGradient" : "radialGradient";
-  const el = document.createElementNS(SVG_NS, tag);
-  el.setAttribute("id", id);
-  setGradientAttrs(el, config);
-  applyStops(el, config.stops);
-  defs.appendChild(el);
+  const el = svgEl(defs, tag, { id });
+  updateGradientDef(el, config);
   return el;
 }
 
@@ -337,17 +356,9 @@ export function updateGradientDef(gradientEl: Element, config: GradientConfig): 
 }
 
 function setGradientAttrs(el: Element, config: GradientConfig): void {
-  if (config.type === "linear") {
-    const coords = angleToCoords(config.angle ?? 0);
-    attr(el, "x1", coords.x1);
-    attr(el, "y1", coords.y1);
-    attr(el, "x2", coords.x2);
-    attr(el, "y2", coords.y2);
-  } else {
-    attr(el, "cx", config.cx ?? 0.5);
-    attr(el, "cy", config.cy ?? 0.5);
-    attr(el, "r", config.r ?? 0.5);
-  }
+  attrs(el, config.type === "linear"
+    ? angleToCoords(config.angle ?? 0)
+    : { cx: config.cx ?? 0.5, cy: config.cy ?? 0.5, r: config.r ?? 0.5 });
 }
 
 /** Return a copy of `config` with each stop's color run through `darkenHex`. */
