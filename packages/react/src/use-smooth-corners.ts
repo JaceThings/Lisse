@@ -154,14 +154,18 @@ function flushCommitQueue(): void {
   const entries = [...commitQueue];
   commitQueue.clear();
 
-  // READ PASS: snapshot every live element's size before any style write.
-  for (const s of entries) {
-    s.pendingSize ??= getLayoutSize(s.el);
-  }
+  // READ PASS: snapshot every live element's size and anchored offsets before any style write.
+  const measurements = entries.map((s): Measured | MeasuredSize => {
+    const size = s.pendingSize ?? getLayoutSize(s.el);
+    return s.effectsHandle !== undefined || !!s.latestRef.current.boxShadowRef?.current
+      ? { ...size, offsetLeft: s.el.offsetLeft, offsetTop: s.el.offsetTop }
+      : size;
+  });
 
   // WRITE PASS: apply every clip with the snapshotted measurements.
-  for (const s of entries) {
-    runSync(s, s.latestRef.current, s.pendingSize);
+  for (let i = 0; i < entries.length; i++) {
+    const s = entries[i];
+    runSync(s, s.latestRef.current, measurements[i]);
   }
 }
 
