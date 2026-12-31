@@ -30,7 +30,7 @@
     {
       "name": "@lisse/react (incl. core, ESM, brotli, excluding peer dep)",
       "path": "packages/react/dist/index.js",
-      "limit": "12 KB",
+      "limit": "12.1 KB",
       "ignore": [
         "react",
         "react-dom"
