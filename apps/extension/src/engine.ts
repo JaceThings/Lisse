@@ -139,6 +139,13 @@ function cancelShadowTransitions(el: HTMLElement) {
   for (const a of el.getAnimations?.() ?? []) if ((a as CSSTransition).transitionProperty === "box-shadow") a.cancel();
 }
 
+function cancelBorderTransitions(el: HTMLElement) {
+  for (const a of el.getAnimations?.() ?? []) {
+    const prop = (a as CSSTransition).transitionProperty;
+    if (prop && /^border-.*-color$/.test(prop)) a.cancel();
+  }
+}
+
 function readBg(s: CSSStyleDeclaration): BackgroundInput {
   return {
     image: s.backgroundImage,
@@ -230,7 +237,7 @@ export function createEngine(initial: EngineSettings) {
     const { tl, tr, br, bl } = read.radii;
     if (Math.max(tl, tr, br, bl) < MIN_RADIUS) return null;
 
-    const site = applied.get(el)?.site ?? readSite(cs);
+    const site = readSite(cs);
 
     const bgColor = parseColor(cs.backgroundColor);
     const paintsNothing =
@@ -392,23 +399,50 @@ export function createEngine(initial: EngineSettings) {
     const deadline = performance.now() + FRAME_BUDGET_MS;
     for (const el of queue) adoptCopy(el);
     const released: HTMLElement[] = [];
-    for (const el of queue) {
-      const rec = applied.get(el);
-      if (rec && rec.lastBoxShadow !== null) {
-        releaseOwnedShadow(el, rec.boxShadow);
-        released.push(el);
-      }
-    }
-    for (const el of released) cancelShadowTransitions(el);
+    const reverted = new Map<HTMLElement, { value: string; priority: string }>();
     const ops: Array<{ el: HTMLElement; result: PlanResult | null }> = [];
-    let n = 0;
-    for (const el of queue) {
-      queue.delete(el);
-      ops.push({ el, result: el.isConnected ? planFor(el) : null });
-      if (++n % CHUNK === 0 && performance.now() >= deadline) break;
+    while (queue.size > 0) {
+      const chunk: HTMLElement[] = [];
+      for (const el of queue) {
+        queue.delete(el);
+        chunk.push(el);
+        if (chunk.length >= CHUNK) break;
+      }
+      const chunkReleased: HTMLElement[] = [];
+      for (const el of chunk) {
+        const rec = applied.get(el);
+        if (!rec) continue;
+        if (rec.lastBoxShadow !== null) {
+          releaseOwnedShadow(el, rec.boxShadow);
+          released.push(el);
+          chunkReleased.push(el);
+        }
+        if (rec.lastBorderColor !== rec.borderColor || rec.lastBgImage !== rec.bg.image) {
+          reverted.set(el, {
+            value: el.style.getPropertyValue("transition-property"),
+            priority: el.style.getPropertyPriority("transition-property"),
+          });
+          el.style.setProperty("transition-property", "none", "important");
+          el.style.borderColor = rec.borderColor;
+          writeBg(el, rec.bg);
+          rec.lastBorderColor = rec.borderColor;
+          rec.lastBgImage = rec.bg.image;
+        }
+      }
+      for (const el of chunkReleased) cancelShadowTransitions(el);
+      for (const el of chunk) ops.push({ el, result: el.isConnected ? planFor(el) : null });
+      if (performance.now() >= deadline) break;
     }
-    for (const { el, result } of ops) writePlan(el, result);
+    for (const { el, result } of ops) {
+      const tp = reverted.get(el);
+      if (tp !== undefined) {
+        if (tp.value === "") el.style.removeProperty("transition-property");
+        else el.style.setProperty("transition-property", tp.value, tp.priority);
+      }
+      writePlan(el, result);
+    }
     for (const el of released) cancelShadowTransitions(el);
+    for (const el of reverted.keys()) cancelBorderTransitions(el);
     if (queue.size > 0) scheduleFlush();
   }
 
@@ -448,7 +482,10 @@ export function createEngine(initial: EngineSettings) {
         }
       } else {
         const parent = host(rec.target);
-        if (parent && !skip(parent)) enqueue(parent);
+        if (parent && !skip(parent)) {
+          enqueue(parent);
+          enqueueAppliedAncestors(parent);
+        }
         for (const added of rec.addedNodes) {
           const el = host(added);
           if (!el) continue;
