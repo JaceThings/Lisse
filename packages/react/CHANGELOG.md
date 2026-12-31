@@ -1,5 +1,11 @@
 # @lisse/react
 
+## 0.7.5
+
+### Patch Changes
+
+- 8e8ba04: Batch the commit-time re-sync in a shared microtask so a render with many `SmoothCorners` instances measures every element before writing any `clip-path`. This avoids one forced style recalculation per instance when a parent resize touches a long list.
+
 ## 0.7.4
 
 ### Patch Changes
